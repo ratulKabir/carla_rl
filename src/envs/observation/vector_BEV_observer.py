@@ -1,17 +1,13 @@
 import matplotlib
-import matplotlib.pyplot as plt
 import math
 import numpy as np
 import carla
-import sys
-import os
 import heapq
 import torch
 import time
-try:
-    from importlib.metadata import metadata  # Python 3.8+
-except ImportError:
-    from importlib_metadata import metadata  # Backport for Python <3.8
+from collections import deque
+from itertools import islice
+from importlib.metadata import metadata
 
 from packaging.version import Version
 from time import sleep
@@ -19,17 +15,31 @@ from time import sleep
 # PATH = os.path.dirname(os.path.realpath(__file__)).split("train")[0]
 # sys.path.append(PATH)
 
-from carla import ad
-from envs.observation.decision_traffic_rules.feature_indices import agent_feat_id
-from envs.observation.decision_traffic_rules.traffic_sign_db import traffic_feat_idx, regulatory_ts_encoding
+# from carla import ad
+from src.envs.observation.decision_traffic_rules.feature_indices import agent_feat_id
+from src.envs.observation.decision_traffic_rules.traffic_sign_db import traffic_feat_idx, regulatory_ts_encoding
 # from srunner.scenariomanager.carla_data_provider import CarlaDataProvider
 
-
-from envs.observation.tr_costs import *
+from src.envs.observation.tr_costs import get_rel_prio_intersection
 
 matplotlib.use("Agg")
 
 RSS_NOT_FOUND_VALUE = -100.0
+
+
+class SliceDeque(deque):
+    """A deque that supports slicing and negative indices."""
+
+    def __getitem__(self, index):
+        if isinstance(index, slice):
+            start, stop, step = index.indices(len(self))
+            return list(islice(self, start, stop, step))
+        else:
+            # Handle negative indexing
+            if index < 0:
+                index += len(self)
+            return super().__getitem__(index)
+
 
 class Vector_BEV_observer:
     def __init__(
@@ -45,11 +55,12 @@ class Vector_BEV_observer:
         MAX_CROSSWALKS = 10,
     ):
         # initialise buffer - no refernce
-        self.ego_data = []
-        self.neighbor_data = []
-        self.map_data = []
-        self.crosswalk_data = []
-        self.ego_transform_data = []
+        buffer_len = 2*(HISTORY + FUTURE_LEN) # the 2x is probably overkill
+        self.ego_data = SliceDeque(maxlen=buffer_len)
+        self.neighbor_data = SliceDeque(maxlen=buffer_len)
+        self.map_data = SliceDeque(maxlen=buffer_len)
+        self.crosswalk_data = SliceDeque(maxlen=buffer_len)
+        self.ego_transform_data = SliceDeque(maxlen=buffer_len)
 
         # initialise buffer - rereferenced
         self.ego_hist = []
@@ -69,21 +80,7 @@ class Vector_BEV_observer:
         self.MAX_CROSSWALKS = MAX_CROSSWALKS
         self.LANEPOINT_DIST = LANEPOINT_DIST  # diatnce between lane points in m
         self.file_name = 0
-        try:
-            from decision_traffic_rules.traffic_sign_db import traffic_feat_idx
-            from decision_traffic_rules.lanelet_data_extractor import (
-                LaneletDataExtractor,
-            )
 
-            self.lanelet_data = LaneletDataExtractor(
-                file_path="/home/ubuntu/workstation/CARLA_0.9.14_RSS/CarlaUE4/Content/Carla/Maps/Town04.osm",
-                origin=(0, 0),
-                proj_type="utm",
-            )
-        except Exception as e:
-            # print("Lanelets cant be loaded")
-            # print(e)
-            self.lanelet_data = None
 
     def create_client(self):
         print("Creating client")
@@ -373,12 +370,7 @@ class Vector_BEV_observer:
                 if (self.world.get_map().get_waypoint(ego_location).road_id == points_road_id[0]):
                      map_lanes[l, :points_road_id.shape[0], traffic_feat_idx["is_route"]] = 1
 
-        if self.lanelet_data is not None:
-            map_lanes = self.lanelet_data.extract_route_rules(
-                torch.tensor(map_lanes),
-                [ego_location.x, ego_location.y],
-                keys,
-            ).tolist()
+
 
         # Repeat it for all vehicles
         # map_lanes_features = map_lanes_features.repeat(self.MAX_NEIGHBORS + 1, 1, 1, 1)

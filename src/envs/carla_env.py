@@ -1,13 +1,14 @@
-import carla
+import carla # pylint: disable=no-member
 import random
 import pygame
-import torch
 import numpy as np
-import gym
-from gym import spaces
+from numpy.typing import NDArray
+import gymnasium as gym
+from gymnasium import spaces
 import os
 import sys
 import yaml  # Import YAML parser
+from typing import Optional, Tuple, Any
 
 # Expand the CARLA_ROOT environment variable correctly:
 carla_root = os.environ.get("CARLA_ROOT")
@@ -20,14 +21,18 @@ from agents.navigation.controller import VehiclePIDController
 from agents.navigation.global_route_planner import GlobalRoutePlanner
 
 # MAI imports
-from envs.observation.vector_BEV_observer import Vector_BEV_observer
-from envs.carla_env_render import MatplotlibAnimationRenderer
-from models.dipp_predictor_py.dipp_carla import Predictor
-from models.preprocess import Preprocessor
+from src.envs.observation.vector_BEV_observer import Vector_BEV_observer
+from src.envs.carla_env_render import MatplotlibAnimationRenderer
+#from models.dipp_predictor_py.dipp_carla import Predictor
+from src.envs.observation.observation_manager import ObservationManager
+from src.envs.actions.action_manager import ActionManager
+from src.envs.reward.base_reward import Reward
+# pyright: reportAttributeAccessIssue=none
 
+#TODO: config should be passed as an argument to the environment, not hard-coded.
 # Load configurations from YAML
 CONFIG_PATH = os.path.join(os.path.dirname(__file__), "configs/config.yaml")
-with open(CONFIG_PATH, "r") as config_file:
+with open(CONFIG_PATH, "r", encoding="utf-8") as config_file:
     config = yaml.safe_load(config_file)
 
 # Assign configurations to variables
@@ -45,6 +50,8 @@ SHOW_ROUTE = config["SHOW_ROUTE"]
 PREPROCESS_OBSERVATION = config["PREPROCESS_OBSERVATION"]
 display_width = config["display_width"]
 display_height = config["display_height"]
+
+MAI_ACTION_SPACE = True
 
 class CarlaGymEnv(gym.Env):
     """
@@ -66,32 +73,41 @@ class CarlaGymEnv(gym.Env):
         self.render_enabled = render_enabled
 
         # Simulation parameters
-        self.SCENE_DURATION = SCENE_DURATION
-        self.SLOWDOWN_PERCENTAGE = SLOWDOWN_PERCENTAGE
-        self.EGO_AUTOPILOT = EGO_AUTOPILOT
-        self.FOLLOW_POINT_DIST = FOLLOW_POINT_DIST
-        self.REQ_TIME = REQ_TIME
-        self.FREQUENCY = FREQUENCY
-        self.USE_CUSTOM_MAP = USE_CUSTOM_MAP
-        self.SHOW_ROUTE = SHOW_ROUTE
+        self.scene_duration = SCENE_DURATION
+        self.slowdown_percentage = SLOWDOWN_PERCENTAGE
+        self.ego_autopilot = EGO_AUTOPILOT
+        #self.follow_point_dist = FOLLOW_POINT_DIST
+        self.req_time = REQ_TIME
+        self.frequency = FREQUENCY
+        self.use_custom_map = USE_CUSTOM_MAP
+        self.show_route = SHOW_ROUTE
         self.sim_time = 0.0
+        self.timestep = 0
+        self.goal_threshold = 0.5  # meters
         self.map_path = '/home/ratul/Downloads/Tegel_map_for_Decision_1302.xodr'
+        self.prev_distance: Optional[float] = None
+        self.matplotlib_renderer: Optional[MatplotlibAnimationRenderer] = None
+        self.preprocess_observation = PREPROCESS_OBSERVATION
+        self.obs: Optional[dict] = None
+        self.global_route: np.ndarray = None
+        self.ego_vehicle: carla.Actor = None
+        self.spawn_points: list[carla.Transform] = []
+        self.global_route_start: carla.Location = None
+        self.global_route_destination: carla.Location = None
+        self.reward_func = Reward(scene_duration=self.scene_duration, step_frequecny=self.frequency)
 
-        if PREPROCESS_OBSERVATION:
-            self.preprocessor = Preprocessor()
-        
         # Pygame setup for camera display (only if rendering enabled)
         if self.render_enabled:
-            pygame.init()
+            pygame.init()  # pylint: disable=no-member
             self.screen = pygame.display.set_mode((display_width, display_height))
             pygame.display.set_caption("Carla Gym Environment")
         self.display_width = display_width
         self.display_height = display_height
 
         # Connect to CARLA server and get world
-        self.client = carla.Client('localhost', 2000)
+        self.client = carla.Client('localhost', 2000)  #
         self.client.set_timeout(10.0)
-        if USE_CUSTOM_MAP:
+        if self.use_custom_map:
             # Load the custom OpenDRIVE (.xodr) map
             with open(self.map_path, 'r') as f:
                 opendrive_data = f.read()
@@ -100,11 +116,11 @@ class CarlaGymEnv(gym.Env):
             self.world = self.client.generate_opendrive_world(
                 opendrive_data,  # commented out, fix if needed
                 carla.OpendriveGenerationParameters(
-                    wall_height=0.0, 
-                    additional_width=0.0, 
+                    wall_height=0.0,
+                    additional_width=0.0,
                     smooth_junctions=True,
                     enable_mesh_visibility=True
-                ), 
+                ),
                 reset_settings=True
             )
             print("Successfully loaded custom map:", self.map_path)
@@ -113,67 +129,66 @@ class CarlaGymEnv(gym.Env):
             self.world = self.client.get_world()
 
         self.blueprint_library = self.world.get_blueprint_library()
-        
+
         # Set synchronous mode and fixed delta time
         settings = self.world.get_settings()
         settings.synchronous_mode = True
-        settings.fixed_delta_seconds = self.FREQUENCY
+        settings.fixed_delta_seconds = self.frequency
         self.world.apply_settings(settings)
 
         # Traffic manager
         self.tm = self.client.get_trafficmanager(8000)
-        self.tm.global_percentage_speed_difference(self.SLOWDOWN_PERCENTAGE)
+        self.tm.global_percentage_speed_difference(self.slowdown_percentage)
 
         # Initialize BEV observer (your original code uses FUTURE_LEN=1)
-        self.bev_info = Vector_BEV_observer(FUTURE_LEN=1)
-        
+        self.bev_info = Vector_BEV_observer(FUTURE_LEN=1) #TODO: this was moved from observation_manager and only used here for constants. replace it
+
         # For cleanup, track spawned actors
-        self.actor_list = []
+        self.actor_list: list[carla.Actor] = []
 
         # Define the action space early on:
         # self.action_space = spaces.Box(low=5, high=10, shape=(2,), dtype=np.float32)
-        self.NUM_MANEUVERS = NUM_ACTIONS  # Possible actions: 0, 1, 2, 3, 4
-        self.N_ACTION_PER_MANEUVER = N_ACTION_PER_MANEUVER
-        self.action_space = spaces.MultiDiscrete([self.NUM_MANEUVERS, self.N_ACTION_PER_MANEUVER])
+
+        if not MAI_ACTION_SPACE:
+            self.num_maneuvers = NUM_ACTIONS  # Possible actions: 0, 1, 2, 3, 4
+            self.n_action_per_maneuver = N_ACTION_PER_MANEUVER
+            self.action_space = spaces.MultiDiscrete([self.num_maneuvers, self.n_action_per_maneuver])
+        else:
+            self.action_manager = ActionManager( # Not used, Just a stub 
+                action_fields=["acc", "lat_shift", "manuver"] ,
+                n_samples = NUM_ACTIONS)
+            self.action_space = self.action_manager.action_space 
+
         # Define the possible values for each dimension
         self.index_map = {1: 1, 2: 5, 3: 10, 4: 15}
-        # --------------------------------------------------------
-        # Hard-code your observation space to match the shapes you expect.
-        # Example shapes (leading dimension 1 for ego, 5 for neighbors, etc.).
-        # Adjust these as needed to match your real data.
-        # --------------------------------------------------------
-        if PREPROCESS_OBSERVATION:
-            self.observation_space = spaces.Dict({
-            "ego": spaces.Box(low=-1, high=1, shape=(1, self.bev_info.HISTORY, 7), dtype=np.float32),
-            "neighbors": spaces.Box(low=-1, high=1, shape=(1, self.bev_info.MAX_NEIGHBORS, self.bev_info.HISTORY, 7), dtype=np.float32),
-            "map": spaces.Box(low=-1, high=1, shape=(1, self.bev_info.MAX_LANES, self.bev_info.MAX_LANE_LEN, 10), dtype=np.float32),
-            "global_route": spaces.Box(low=-1, high=1, shape=(self.bev_info.MAX_LANE_LEN, 3), dtype=np.float32)
-        })
-        else:
-            self.observation_space = spaces.Dict({
-                "ego": spaces.Box(low=-np.inf, high=np.inf, shape=(1, self.bev_info.HISTORY, 24), dtype=np.float32),
-                "neighbors": spaces.Box(low=-np.inf, high=np.inf, shape=(1, self.bev_info.MAX_NEIGHBORS, self.bev_info.HISTORY, 24), dtype=np.float32),
-                "map": spaces.Box(low=-np.inf, high=np.inf, shape=(1, self.bev_info.MAX_LANES, self.bev_info.MAX_LANE_LEN, 46), dtype=np.float32),
-                "global_route": spaces.Box(low=-np.inf, high=np.inf, shape=(self.bev_info.MAX_LANE_LEN, 3), dtype=np.float32)
-            })
 
-        # Initialize collision flag
+        self.observation_manager = ObservationManager(
+            obs_keys=["ego", "neighbors", "map", "global_route"],
+            preprocess=self.preprocess_observation,
+        )
+        self.observation_space = self.observation_manager.observation_space
+
+        # Initialize collision flag.
         self.collision_detected = False
+
+        # A list of lane invasion events.
+        self.lane_invasions = []
 
         # Call reset to start the simulation.
         self.reset()
 
-    def seed(self, seed=None):
-        """
-        Set the random seed for Python, NumPy, and Torch for reproducibility.
-        Returns a list with the seed used.
-        """
-        self.np_random, seed = gym.utils.seeding.np_random(seed)
-        random.seed(seed)
-        np.random.seed(seed)
-        torch.manual_seed(seed)
-        return [seed]
-    
+    #TODO: parts of this method should be moved to a higher scope including model and before env.__init__.
+    # def seed(self, seed: Optional[float]=None):
+    #     """
+    #     Set the random seed for Python, NumPy, and Torch for reproducibility.
+    #     Returns a list with the seed used.
+    #     """
+    #     self.np_random, seed = gym.utils.seeding.np_random(seed)
+    #     random.seed(seed)
+    #     np.random.seed(seed)
+    #     torch.manual_seed(seed)
+    #     return [seed]
+
     def process_image(self, image, screen):
         """
         Convert the CARLA image to a numpy array, then to a pygame surface,
@@ -184,8 +199,8 @@ class CarlaGymEnv(gym.Env):
         surface = pygame.surfarray.make_surface(array.swapaxes(0, 1))
         screen.blit(surface, (0, 0))
         pygame.display.flip()
-    
-    def ego_to_global(self, action, ego_position, ego_yaw):
+
+    def ego_to_global(self, action: NDArray[np.float64], ego_position: NDArray[np.float64], ego_yaw: float):
         """
         Convert a 2D action (offset in ego frame) into a global coordinate.
         """
@@ -202,20 +217,27 @@ class CarlaGymEnv(gym.Env):
         """
         self.collision_detected = True
 
+    def _on_lane_invasion(self, event):
+        """
+        Callback for lane invasion events. Store line invasion events.
+        """
+        self.lane_invasions.append(event)
+
     def _cleanup(self):
         """
         Destroy all actors (vehicles, sensors, etc.) that were spawned.
         """
-        print("Destroying actors...")
+        #print("Destroying actors...")
         for actor in self.actor_list:
             if actor is not None:
                 try:
                     actor.destroy()
-                except Exception:
+                except Exception: #TODO: replace with specific exception
+                    print("Error destroying actor:", actor)
                     pass
         self.actor_list = []
 
-    def reset(self):
+    def reset(self, *, seed: int | None = None, options=None) -> tuple[dict, dict[str, Any]]:
         """
         Reset the simulation: clean up previous actors, spawn the ego vehicle,
         attach sensors (including collision sensor and, if enabled, camera), spawn 
@@ -223,33 +245,31 @@ class CarlaGymEnv(gym.Env):
         Returns an initial observation.
         """
         self._cleanup()
+        self.observation_manager.reset()
         self.sim_time = 0.0
+        self.timestep = 0
         self.collision_detected = False
 
-        if PREPROCESS_OBSERVATION:
-            self.preprocessor = Preprocessor()
-
-        # Initialize BEV observer (your original code uses FUTURE_LEN=1)
-        self.bev_info = Vector_BEV_observer(FUTURE_LEN=1)
+        # TODO Compute distance to the goal and use it to initialise self.prev_distance
 
         # Spawn Ego Vehicle
         vehicle_bp = self.blueprint_library.filter('vehicle.tesla.model3')[0]
         vehicle_bp.set_attribute("role_name", "hero")
         self.ego_vehicle = None
         while self.ego_vehicle is None:
-            spawn_points = self.world.get_map().get_spawn_points()
-            self.spawn_points = spawn_points
-            self.ego_vehicle = self.world.try_spawn_actor(vehicle_bp, random.choice(spawn_points))
+            self.spawn_points = self.world.get_map().get_spawn_points()
+            self.ego_vehicle = self.world.try_spawn_actor(vehicle_bp, random.choice(self.spawn_points))
+        assert isinstance(self.ego_vehicle, carla.Vehicle), "Ego vehicle is not a Vehicle."
         self.actor_list.append(self.ego_vehicle)
-        if not self.EGO_AUTOPILOT:
+        if not self.ego_autopilot:
             # Initialize the PID controller for the ego vehicle
             args_lateral = {'K_P': 1.0, 'K_I': 0.05, 'K_D': 0.2, 'dt': 1.0 / 20.0}
             args_longitudinal = {'K_P': 1.0, 'K_I': 0.05, 'K_D': 0.2, 'dt': 1.0 / 20.0}
-            self.pid_controller = VehiclePIDController(self.ego_vehicle, 
-                                                       args_lateral=args_lateral, 
+            self.pid_controller = VehiclePIDController(self.ego_vehicle,
+                                                       args_lateral=args_lateral,
                                                        args_longitudinal=args_longitudinal)
         else:
-            self.ego_vehicle.set_autopilot(self.EGO_AUTOPILOT, self.tm.get_port())
+            self.ego_vehicle.set_autopilot(self.ego_autopilot, self.tm.get_port())
 
         # Attach Camera to Ego Vehicle if rendering is enabled
         if self.render_enabled:
@@ -259,65 +279,56 @@ class CarlaGymEnv(gym.Env):
             camera_bp.set_attribute('fov', '90')
             camera_transform = carla.Transform(carla.Location(x=0, z=35.0), carla.Rotation(pitch=-90))
             self.camera = self.world.spawn_actor(camera_bp, camera_transform, attach_to=self.ego_vehicle)
+            assert isinstance(self.camera, carla.Sensor), "Camera is not a Sensor."
             self.actor_list.append(self.camera)
-            self.camera.listen(lambda image: self.process_image(image, self.screen))
+            self.camera.listen(lambda image: self.process_image(image, self.screen)) # type: ignore[list-item, return-value]
 
         # Attach Collision Sensor to Ego Vehicle
         collision_bp = self.blueprint_library.find('sensor.other.collision')
         collision_transform = carla.Transform(carla.Location(x=0, y=0, z=0))
         self.collision_sensor = self.world.spawn_actor(collision_bp, collision_transform, attach_to=self.ego_vehicle)
+        assert isinstance(self.collision_sensor, carla.Sensor), "Collision sensor is not a Sensor."
         self.actor_list.append(self.collision_sensor)
-        self.collision_sensor.listen(lambda event: self._on_collision(event))
+        self.collision_sensor.listen(lambda event: self._on_collision(event)) # type: ignore[list-item, return-value]
+
+        # Attach a lane invasion sensor to ego vehicle.
+        lane_invasion_bp = self.world.get_blueprint_library().find('sensor.other.lane_invasion')
+        lane_invasion_transform = carla.Transform(carla.Location(x=0, y=0, z=0))
+        self.lane_invasion_sensor = self.world.spawn_actor(lane_invasion_bp, lane_invasion_transform, attach_to=self.ego_vehicle)
+        assert isinstance(self.lane_invasion_sensor, carla.Sensor), "Lane invasion sensor is not a Sensor."
+        self.lane_invasion_sensor.listen(lambda event: self._on_lane_invasion(event))
 
         # Spawn other vehicles on autopilot
         self.vehicles = []
         for _ in range(N_VEHICLES):
             vehicle_bp = random.choice(self.blueprint_library.filter('vehicle.*'))
-            spawn_point = random.choice(spawn_points)
+            spawn_point = random.choice(self.spawn_points)
             vehicle = self.world.try_spawn_actor(vehicle_bp, spawn_point)
             if vehicle is not None:
                 vehicle.set_autopilot(True, self.tm.get_port())
-                self.tm.vehicle_percentage_speed_difference(vehicle, self.SLOWDOWN_PERCENTAGE)
+                self.tm.vehicle_percentage_speed_difference(vehicle, self.slowdown_percentage)
                 self.vehicles.append(vehicle)
                 self.actor_list.append(vehicle)
 
         # Tick the world once to initialize everything
         self.world.tick()
 
-        # Get initial observation from the BEV observer
-        if self.bev_info.client_init(world=self.world):
-            ego_hist, neighbor_hist, map_hist, crosswalk_hist, _ = self.bev_info.update(re_reference=False)
-            ego_hist, neighbor_hist, map_hist, ground_truth, crosswalk_hist = \
-                self.bev_info.create_buffer_and_transform_frame(np.array(ego_hist),
-                                                                  np.array(neighbor_hist), 
-                                                                  np.array(map_hist), 
-                                                                  np.array(crosswalk_hist))
-            # -----------
-            # Convert your data to the shapes (1, 20, 24), (5, 20, 24), (20, 50, 46)
-            # or whatever shapes you declared in observation_space
-            # -----------
-            ego_obs = self.bev_info.carla_to_MAI_coordinates(data=ego_hist, is_map=False)
-            neighbors_obs = self.bev_info.carla_to_MAI_coordinates(data=neighbor_hist, is_map=False)
-            map_obs = self.bev_info.carla_to_MAI_coordinates(data=map_hist, is_map=True)
-            if len(ego_obs) > 1:
-                ego_obs = ego_obs[-2:-1]
-                neighbors_obs = neighbors_obs[-2:-1]
-                map_obs = map_obs[-2:-1]
-
-        else:
-            ego_obs, neighbors_obs, map_obs = None, None, None
-
-        self.global_route = None
-        self.global_route_ego_frame = torch.zeros(size=(self.bev_info.MAX_LANE_LEN, 3))
-        observation = {"ego": ego_obs, 
-                        "neighbors": neighbors_obs, 
-                        "map": map_obs, 
-                        "global_route": self.global_route_ego_frame}  # New key with the global route.
+        # Compute the global route only once.
+        self._generate_global_route()
+        if self.show_route:
+            for point in self.global_route:
+                point = carla.Location(x=float(point[0]), y=float(point[1]))
+                self.world.debug.draw_point(
+                    point,
+                    size=0.1,
+                    color=carla.Color(255, 255, 0),
+                    life_time=self.scene_duration
+                )
         
-        if PREPROCESS_OBSERVATION:
-            observation = self.preprocessor.preprocess_observation(observation)
-        
-        return observation
+        observation = self.observation_manager.get_obs(self.world)
+
+        info = {}
+        return observation, info
 
     def _generate_global_route(self):
         """
@@ -325,6 +336,8 @@ class CarlaGymEnv(gym.Env):
         Returns:
             A numpy array of shape (N, 3) with columns [x, y, relative_yaw] in the ego coordinate frame.
         """
+        # assert ego_vehicle is Actor with an assertion
+        assert isinstance(self.ego_vehicle, carla.Actor), "Ego vehicle is not an Actor instance."
         # Get the ego vehicle's current location.
         start_location = self.ego_vehicle.get_transform().location
 
@@ -348,14 +361,11 @@ class CarlaGymEnv(gym.Env):
         self.global_route_start = start_location
         self.global_route_destination = destination
 
-        return self.global_route
-
     def _transform_to_ego_frame(self):
         # Now, convert the global route into the ego frame.
         ego_transform = self.ego_vehicle.get_transform()
         ego_location = ego_transform.location
         ego_rotation = ego_transform.rotation
-        ego_x, ego_y = ego_location.x, ego_location.y
         ego_yaw_rad = np.deg2rad(ego_rotation.yaw)
         cos_yaw = np.cos(ego_yaw_rad)
         sin_yaw = np.sin(ego_yaw_rad)
@@ -364,8 +374,8 @@ class CarlaGymEnv(gym.Env):
         for global_point in self.global_route:
             global_x, global_y, global_yaw = global_point
             # Translate: shift coordinates by subtracting the ego's position.
-            dx = global_x - ego_x
-            dy = global_y - ego_y
+            dx = global_x - ego_location.x
+            dy = global_y - ego_location.y
             # Rotate: apply the inverse rotation so that ego heading aligns with the x-axis.
             x_ego = dx * cos_yaw + dy * sin_yaw
             y_ego = -dx * sin_yaw + dy * cos_yaw
@@ -377,81 +387,81 @@ class CarlaGymEnv(gym.Env):
         global_route_ego_frame = global_route_ego_frame[global_route_ego_frame[:, 0] >= 0] # keep only the positive route
         global_route_ego_frame_no_padding = global_route_ego_frame[:self.bev_info.MAX_LANE_LEN].copy()
         # make the route fixed size.
-        if len(global_route_ego_frame) > self.bev_info.MAX_LANE_LEN:
-            global_route_ego_frame = global_route_ego_frame[:self.bev_info.MAX_LANE_LEN]
-        elif len(global_route_ego_frame) < self.bev_info.MAX_LANE_LEN:
-            padd_len = self.bev_info.MAX_LANE_LEN - len(global_route_ego_frame)
-            global_route_ego_frame = np.pad(global_route_ego_frame, ((0, padd_len), (0, 0)))
+        global_route_ego_frame = global_route_ego_frame[:self.bev_info.MAX_LANE_LEN]
+        pad_len = self.bev_info.MAX_LANE_LEN - len(global_route_ego_frame)
+        if pad_len > 0:
+            global_route_ego_frame = np.pad(global_route_ego_frame, ((0, pad_len), (0, 0)))
         return global_route_ego_frame, global_route_ego_frame_no_padding
 
-    def step(self, action):
-        # Compute the global route only once.
-        if self.global_route is None and self.ego_vehicle.get_transform().location.x != 0.0:
-            self.global_route = self._generate_global_route()
-            if self.SHOW_ROUTE:
-                for point in self.global_route:
-                    point = carla.Location(x=float(point[0]), y=float(point[1]))
-                    self.world.debug.draw_point(
-                        point, 
-                        size=0.1, 
-                        color=carla.Color(255, 255, 0), 
-                        life_time=self.SCENE_DURATION
-                    )
-        if self.global_route is not None:
-            # transform global route to ego frame
-            self.global_route_ego_frame, self.global_route_ego_frame_no_padding = self._transform_to_ego_frame()
+    def step(self, action: NDArray[np.float64]|spaces.Box) -> Tuple[dict, float, bool, bool, dict]:
+        info = {}
+        # print("Action received:", action)
+        # transform global route to ego frame
+        global_route_ego_frame, global_route_ego_frame_no_padding = self._transform_to_ego_frame()
 
         # Get current ego transform information
+        assert isinstance(self.ego_vehicle, carla.Vehicle), "Ego vehicle is not a Vehicle."
         ego_transform = self.ego_vehicle.get_transform()
         current_location = ego_transform.location
         ego_position_global = np.array([current_location.x, current_location.y])
         ego_yaw_global = np.deg2rad(ego_transform.rotation.yaw)
+        ego_velocity = self.ego_vehicle.get_velocity()
+        ego_state = [current_location.x, current_location.y, ego_yaw_global, ego_velocity.x, ego_velocity.y]
+        if not self.ego_autopilot:
+            if not MAI_ACTION_SPACE:
+                action_point = action.copy()
+                if len(global_route_ego_frame_no_padding):
+                    if action[0] in {0, 1, 2} and 1 <= action[1] <= 4:
+                        self.index_map = {1: 1, 2: 5, 3: 10, 4: 15} #distnace in meters?
+                        chosen_index = self.index_map[action[1]]
 
-        if not self.EGO_AUTOPILOT:
-            action_point = action.copy()
-            if len(self.global_route_ego_frame_no_padding):
-                if action[0] in {0, 1, 2} and 1 <= action[1] <= 4:
-                    self.index_map = {1: 1, 2: 5, 3: 10, 4: 15}
-                    chosen_index = self.index_map[action[1]]
+                        # Clamp: 0 <= chosen_index < len(global_route_ego_frame_no_padding) 
+                        chosen_index = max(0, min(chosen_index, len(global_route_ego_frame_no_padding) - 1))
 
-                    # Ensure the chosen index exists in self.global_route_ego_frame
-                    if chosen_index >= len(self.global_route_ego_frame_no_padding):
-                        chosen_index = len(self.global_route_ego_frame_no_padding) - 1  # Use the last index
-                        if chosen_index < 0:
+                        # If the last index has a negative value, choose index 0
+                        if global_route_ego_frame_no_padding[chosen_index, 0] < 0:
                             chosen_index = 0
 
-                    # If the last index has a negative value, choose index 0
-                    if self.global_route_ego_frame_no_padding[chosen_index, 0] < 0:
-                        chosen_index = 0
+                        action_point = global_route_ego_frame_no_padding[chosen_index, :2].copy()
 
-                    action_point = self.global_route_ego_frame_no_padding[chosen_index, :2].copy()
+                        yaw = global_route_ego_frame_no_padding[chosen_index, 2]  # Extract yaw (in radians)
 
-                    yaw = self.global_route_ego_frame_no_padding[chosen_index, 2]  # Extract yaw (in radians)
+                        # Compute perpendicular displacement (90-degree rotation)
+                        perpendicular = np.array([-np.sin(yaw), np.cos(yaw)])
 
-                    # Compute perpendicular displacement (90-degree rotation)
-                    perpendicular = np.array([-np.sin(yaw), np.cos(yaw)]) 
+                        if action[0] == 1: #left?
+                            action_point = action_point + (-5.0 * perpendicular)
+                        elif action[0] == 2: #right?
+                            action_point = action_point + (5.0 * perpendicular)
+                else:
+                    action_point = np.array([0.0, 0.0])
 
-                    if action[0] == 1:
-                        action_point = action_point + (-5.0 * perpendicular)                    
-                    elif action[0] == 2:
-                        action_point = action_point + (5.0 * perpendicular) 
-            else:
-                action_point = np.array([0.0, 0.0])
+            else: 
+                if len(global_route_ego_frame_no_padding) > 1:
+                    # Action from Policy converted to Frenet to determine the target point
+                    # ref_path = np.unique(global_route_ego_frame_no_padding[:,:2], axis = -1)
+                    path_x, path_y, path_yaw, path_vel, path_time = self.action_manager.get_path(action, global_route_ego_frame_no_padding[:,:2], 
+                                                                                                ego_state, plan_time_range=3.0, plan_dt=0.2)
+                    TARGET_PT_IDX = 2 # NOTE: PARAM to set which point to use from the planned path
+                    action_point = np.array([path_x[TARGET_PT_IDX], path_y[TARGET_PT_IDX]]) # Take the second point in the planned path
+                else:
+                    action_point = np.array([0.0, 0.0])
 
             target_global = self.ego_to_global(np.array(action_point), ego_position_global, ego_yaw_global)
             target_location = carla.Location(x=target_global[0], y=target_global[1], z=current_location.z)
 
             # Draw the target point in CARLA for debugging
             self.world.debug.draw_point(
-                target_location, 
-                size=0.1, 
-                color=carla.Color(255, 0, 0), 
-                life_time=self.FREQUENCY * 2
+                target_location,
+                size=0.1,
+                color=carla.Color(255, 0, 0),
+                life_time=self.frequency * 2
             )
 
-            # Compute the target speed based on the distance (and REQ_TIME)
+            # Compute the target speed based on the distance (and req_time)
             distance = np.linalg.norm(np.array([target_location.x, target_location.y]) - ego_position_global)
-            target_speed = distance / self.REQ_TIME * 3.6  # converting to km/h
+            target_speed = distance / self.req_time * 3.6  # converting to km/h
+            info["target_speed"] = target_speed
 
             # Get the nearest waypoint corresponding to the target location
             target_waypoint = self.world.get_map().get_waypoint(target_location)
@@ -465,45 +475,43 @@ class CarlaGymEnv(gym.Env):
 
         # Advance the simulation by one tick
         self.world.tick()
-        self.sim_time += self.FREQUENCY
+        self.timestep += 1
+        self.sim_time = self.timestep * self.frequency
+        info["sim_time"] = self.sim_time
 
-        # Get new observation from BEV observer
-        if self.bev_info.client_init(world=self.world):
-            ego_hist, neighbor_hist, map_hist, crosswalk_hist, _ = self.bev_info.update(re_reference=False)
-            ego_hist, neighbor_hist, map_hist, ground_truth, crosswalk_hist = \
-                self.bev_info.create_buffer_and_transform_frame(np.array(ego_hist),
-                                                                np.array(neighbor_hist), 
-                                                                np.array(map_hist), 
-                                                                np.array(crosswalk_hist))
-            ego_obs = self.bev_info.carla_to_MAI_coordinates(data=ego_hist, is_map=False)
-            neighbors_obs = self.bev_info.carla_to_MAI_coordinates(data=neighbor_hist, is_map=False)
-            map_obs = self.bev_info.carla_to_MAI_coordinates(data=map_hist, is_map=True)
-            self.global_route_ego_frame = self.bev_info.carla_to_MAI_coordinates(data=self.global_route_ego_frame,
-                                                                                is_map=True)
-            if len(ego_obs) > 1:
-                ego_obs = ego_obs[-2:-1]
-                neighbors_obs = neighbors_obs[-2:-1]
-                map_obs = map_obs[-2:-1]
+        observation = self.observation_manager.get_obs(self.world, global_route_ego_frame)
 
-        else:
-            ego_obs, neighbors_obs, map_obs = None, None, None
+        self.obs = observation  # Save the latest observation for rendering
 
-        observation = {"ego": ego_obs, 
-                       "neighbors": neighbors_obs, 
-                       "map": map_obs, 
-                       "global_route": self.global_route_ego_frame}
-        
-        if PREPROCESS_OBSERVATION:
-            observation = self.preprocessor.preprocess_observation(observation)
-        
-        self.last_obs = observation  # Save the latest observation for rendering
 
-        # Reward scheme
-        reward, done = self._compute_reward(target_location)
+        ######################### Reward and termination ############################
+        # Compute distance to goal
+        distance_to_goal = self.compute_distance_to_goal(target_location)
+        reward = self.reward_func(
+            distance_to_goal,
+            self.prev_distance,
+            self.collision_detected,
+            self.timestep,
+            self.lane_invasions,
+            self.ego_vehicle
+        )
+        self.lane_invasions = []
+        self.prev_distance = distance_to_goal
+        info["distance_to_goal"] = distance_to_goal
 
-        info = {"sim_time": self.sim_time}
-        return observation, reward, done, info
-    
+        # Check if goal is reached
+        goal_reached = distance_to_goal < self.goal_threshold
+        info["goal_reached"] = goal_reached
+        terminated = goal_reached # End episode if goal is reached
+        truncated = self.timestep >= self.scene_duration / self.frequency # End episode if time is up
+
+        # Check for collision penalty
+        if self.collision_detected:
+            terminated = True  # End episode on collision
+        info["crash"] = self.collision_detected
+
+        return observation, reward, terminated, truncated, info
+
     def _compute_route_error(self, target_global):
         """
         Given a target point in global coordinates, compute the lateral error and 
@@ -515,13 +523,13 @@ class CarlaGymEnv(gym.Env):
         """
         # Extract the route's (x, y) coordinates.
         route_points = self.global_route[:, :2]  # shape (N, 2)
-        
+
         # Compute the Euclidean distances from the target to each route point.
         target_xy = np.array([target_global.x, target_global.y]).reshape(1, 2)
         distances = np.linalg.norm(route_points - target_xy, axis=1)
         idx = np.argmin(distances)
         lateral_error = distances[idx]
-        
+
         # Compute cumulative distance along the route up to the nearest point.
         if idx == 0:
             longitudinal_progress = 0.0
@@ -541,91 +549,46 @@ class CarlaGymEnv(gym.Env):
         # Get ego's current (x, y) location.
         ego_location = self.ego_vehicle.get_location()
         ego_xy = np.array([ego_location.x, ego_location.y])
-        
+
+        assert self.global_route is not None, "Global route is not set. Call _generate_global_route first."
         # Extract (x, y) coordinates from the global route.
         route_xy = self.global_route[:, :2]  # shape (N, 2)
-        
+
         # Compute distances from ego to each route point.
         distances = np.linalg.norm(route_xy - ego_xy.reshape(1, 2), axis=1)
         idx = np.argmin(distances)
-        
+
         # Get the desired lane yaw from the global route.
         desired_lane_yaw = self.global_route[idx, 2]
         desired_lane_point = route_xy[idx]
         return desired_lane_yaw, desired_lane_point
 
-    def _compute_reward(self, target_global):
+    def compute_distance_to_goal(self, start_location: carla.Location) -> float:
         """
-        Compute the reward based on:
-        - A small penalty for being far from the goal.
-        - A lower reward for getting closer to the goal.
-        - A smaller step penalty.
-        - A reduced bonus for reaching the goal.
+        Compute the distance between the start_location and the goal location.
+        Works by summing the distance between the start_location and the closest
+        waypoint in the global_route, and the difference between the successive
+        waypoints in the global_route.
+
+        For example, in the following the distance to the goal will be the distance long the line 4-1-2-3.
+        Global route =   0--1--2--3
+                            |
+        Start location =    4
 
         Args:
-            target_global: A CARLA Location representing the target point in global coordinates.
-
-        Returns:
-            reward (float): The computed reward.
-            done (bool): Whether the episode should terminate.
-        """
-        
-        # Compute distance to goal
-        action_xy = np.array([target_global.x, target_global.y])
-        distance_to_goal = self.compute_distance_to_goal(action_xy)
-
-        # Reduced step penalty
-        step_penalty = -0.01 * distance_to_goal
-
-        # Reduced progress-based reward
-        if not hasattr(self, "prev_distance"):
-            self.prev_distance = distance_to_goal  # Initialize on first call
-        progress_reward = 1.0 * (self.prev_distance - distance_to_goal)
-        self.prev_distance = distance_to_goal  # Update for next step
-
-        # Check if goal is reached
-        goal_threshold = 0.5  # meters
-        goal_reached = distance_to_goal < goal_threshold
-
-        if goal_reached:
-            progress_reward += 50.0  # Large reward for reaching the goal
-        if goal_reached and self.sim_time >= self.SCENE_DURATION:
-            progress_reward += 50.0  # Large reward for reaching the goal
-            return progress_reward, True
-        elif self.sim_time >= self.SCENE_DURATION:  
-            return -5.0, True  # Apply penalty ONLY if goal was NOT reached
-
-        # Check for collision penalty
-        if self.collision_detected:
-            return -50.0, True  # Ends episode with collision penalty
-
-        # The episode should not end when the goal is reached
-        done = False  
-
-        # Total reward
-        reward = step_penalty + progress_reward
-
-        # preprocess the reward
-        # self.preprocessor.set_reward_range(-400, 200)
-        # reward = self.preprocessor.preprocess_reward(reward)
-        return reward, done
-
-    def compute_distance_to_goal(self, action_xy):
-        """
-        Compute the remaining distance to the goal by summing the route distances
-        from the closest point to the goal.
-
-        Args:
-            action_xy: The agent's current position as (x, y).
+            start_location: The start location as (x, y).
 
         Returns:
             distance_to_goal (float): The accumulated distance along the global route.
         """
+        # Compute distance to goal
+        start_location = np.array([start_location.x, start_location.y])
+
         # Extract (x, y) positions of the route
         route_xy = self.global_route[:, :2]
 
         # Find the closest point on the global route
-        distances = np.linalg.norm(route_xy - action_xy, axis=1)  # Distance to all route points
+        distances = np.linalg.norm(route_xy - start_location, axis=1)  # Distance to all route points
         closest_idx = np.argmin(distances)  # Index of the closest point
 
         # Compute cumulative distance from the closest point to the goal
@@ -634,26 +597,26 @@ class CarlaGymEnv(gym.Env):
 
         return distance_to_goal
 
-    def render(self, mode="human"):
+    def render(self, mode: str = "human"):
         # Create the renderer if it doesn't already exist.
-        if not hasattr(self, 'matplotlib_renderer'):
+        if self.matplotlib_renderer is None:
             self.matplotlib_renderer = MatplotlibAnimationRenderer()
 
         # Use the stored observation data (if available) to update the renderer.
-        if hasattr(self, 'last_obs') and self.last_obs is not None:
-            ego_obs = self.last_obs["ego"]
-            neighbors_obs = self.last_obs["neighbors"]
-            map_obs = self.last_obs["map"]
+        if self.obs is not None:
+            ego_obs = self.obs["ego"]
+            neighbors_obs = self.obs["neighbors"]
+            map_obs = self.obs["map"]
             self.matplotlib_renderer.update_data(ego_obs, neighbors_obs, map_obs)
-    
+
     def custom_sample_action(self):
         """
         Returns a random valid action from the defined MultiDiscrete action space.
         The first value corresponds to a maneuver (0 to NUM_MANEUVERS - 1),
         and the second value corresponds to a sub-action within that maneuver (0 to N_ACTION_PER_MANEUVER - 1).
         """
-        maneuver = np.random.randint(0, self.NUM_MANEUVERS)  # Random maneuver index
-        sub_action = np.random.randint(0, self.N_ACTION_PER_MANEUVER)  # Random sub-action index
+        maneuver = np.random.randint(0, self.num_maneuvers)  # Random maneuver index
+        sub_action = np.random.randint(0, self.n_action_per_maneuver)  # Random sub-action index
 
         return np.array([maneuver, sub_action])
 
@@ -663,4 +626,4 @@ class CarlaGymEnv(gym.Env):
         """
         self._cleanup()
         if self.render_enabled:
-            pygame.quit()
+            pygame.quit() # pylint: disable=no-member
