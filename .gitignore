@@ -1,4 +1,12 @@
 tensorboard/*
 saved_rl_models/*
+.venv/*
 
 *.pyc
+
+.vscode/
+.history/
+*.code-workspace
+
+.idea/
+data/
