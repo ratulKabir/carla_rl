@@ -3,6 +3,7 @@ GPUDRIVE_DIR := $(WORKSPACE_DIR)/external/gpudrive
 
 # Function that builds the gpudrive code
 gpudrive_build:
+	mkdir -p .cache
 	$(MAKE) -C ${GPUDRIVE_DIR} gpudrive_build WORKSPACE_DIR=${GPUDRIVE_DIR}
 
 # Function that runs the docker run command
