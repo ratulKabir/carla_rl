@@ -13,9 +13,9 @@ docker_run:
 		-v ${PWD}:/workspace \
 		-v ${CARLA_ROOT}:/carla \
 		--network host \
-		mairlsim-dev:latest \
+		rl-pipeline-dev:latest \
 		/bin/bash
 
 # Function that builds the docker image
 docker_build:
-	DOCKER_BUILDKIT=1 docker build --build-arg USE_CUDA=true --tag mairlsim-dev:latest .
+	DOCKER_BUILDKIT=1 docker build --build-arg USE_CUDA=true --tag rl-pipeline-dev:latest .
