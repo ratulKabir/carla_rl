@@ -17,3 +17,6 @@ data/
 
 outputs/
 build/
+
+wandb/
+runs/
