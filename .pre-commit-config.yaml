@@ -8,6 +8,11 @@ repos:
       - id: check-added-large-files
         args: [--maxkb, "10000"]
 
+  - repo: https://github.com/PyCQA/isort
+    rev: 5.13.2
+    hooks:
+      - id: isort
+        args: [--profile, "black"]
 
   - repo: https://github.com/psf/black
     rev: 24.8.0
@@ -25,9 +30,3 @@ repos:
     rev: v1.11.0
     hooks:
       - id: mypy
-
-  - repo: https://github.com/PyCQA/isort
-    rev: 5.13.2
-    hooks:
-      - id: isort
-        args: [--profile, "black"]

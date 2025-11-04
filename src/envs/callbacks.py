@@ -1,11 +1,13 @@
 import os
-import numpy as np
 from typing import Optional
+
+import numpy as np
 from stable_baselines3.common.callbacks import BaseCallback, EvalCallback
-from torch.utils.tensorboard.writer import SummaryWriter
 from stable_baselines3.common.vec_env import VecNormalize
+from torch.utils.tensorboard.writer import SummaryWriter
 
 N_SAVED_CHECKPOINTS = 5
+
 
 class SaveBestlCallback(BaseCallback):
     """
@@ -17,21 +19,16 @@ class SaveBestlCallback(BaseCallback):
       - Adds reward value to the saved model filename.
     """
 
-    def __init__(self, eval_env, save_freq: int, save_path: str, vec_env: VecNormalize, n_eval_episodes: int=5, verbose: int=1):
+    def __init__(self, eval_env, save_freq: int, save_path: str, vec_env: VecNormalize, n_eval_episodes: int = 5, verbose: int = 1):
         super().__init__(verbose)
-        self.save_freq = save_freq
-        self.save_path = save_path
-        self.vec_env = vec_env  # VecNormalize environment
-        self.best_models = []  # Stores best models based on training reward
-        self.saved_checkpoints = []  # Stores recent checkpoints (last N_SAVED_CHECKPOINTS)
-        self.episode_rewards = []
+        self.save_freq: int = save_freq
+        self.save_path: str = save_path
+        self.vec_env: VecNormalize = vec_env  # VecNormalize environment
+        self.best_models: list[tuple[float, str]] = []  # Stores best models based on training reward
+        self.saved_checkpoints: list[str] = []  # Stores recent checkpoints (last N_SAVED_CHECKPOINTS)
+        self.episode_rewards: list[float] = []
         # Create an evaluation callback for saving the best model
-        self.eval_callback = EvalCallback(
-            eval_env,
-            best_model_save_path=save_path,
-            n_eval_episodes=n_eval_episodes,
-            verbose=verbose
-        )
+        self.eval_callback = EvalCallback(eval_env, best_model_save_path=save_path, n_eval_episodes=n_eval_episodes, verbose=verbose)
 
     def _save_model_and_env(self, model, reward=None):
         """Saves the model and VecNormalize environment."""
@@ -49,7 +46,6 @@ class SaveBestlCallback(BaseCallback):
             print(f"Saved VecNormalize stats: {vec_path}")
 
         return model_path
-
 
     def _on_step(self) -> bool:
         """Called every step during training."""
@@ -118,7 +114,6 @@ class SaveBestlCallback(BaseCallback):
             print(f"Final VecNormalize stats saved at: {vec_path}")
 
 
-
 class LoggerCallback(BaseCallback):
     """
     Custom callback that:
@@ -126,20 +121,20 @@ class LoggerCallback(BaseCallback):
       - Logs action frequency distributions to TensorBoard every `save_freq` steps.
     """
 
-    def __init__(self, save_freq: int, verbose: int=1):
+    def __init__(self, save_freq: int, verbose: int = 1):
         super().__init__(verbose)
         self.save_freq = save_freq
-        self.action_buffer_0 = []
-        self.action_buffer_1 = []
-        self.action_buffer_2 = []
-        self.episode_rewards = []
-        self.episode_lengths = []  # Track episode lengths
-        self.crashes = 0
-        self.goals_reached = 0
-        self.speeds = []
-        self.distance_to_goal = []
+        self.action_buffer_0: list[float] = []
+        self.action_buffer_1: list[float] = []
+        self.action_buffer_2: list[float] = []
+        self.episode_rewards: list[float] = []
+        self.episode_lengths: list[int] = []  # Track episode lengths
+        self.crashes: int = 0
+        self.goals_reached: int = 0
+        self.speeds: list[float] = []
+        self.distance_to_goal: list[float] = []
         self.writer: Optional[SummaryWriter] = None
-        self.vecnormalize = True #if isinstance(self.locals['env'], VecNormalize) else False
+        self.vecnormalize: bool = True  # if isinstance(self.locals['env'], VecNormalize) else False
 
     def _on_training_start(self):
         """Called at the beginning of training, initializes TensorBoard writer."""
@@ -155,11 +150,11 @@ class LoggerCallback(BaseCallback):
         self.action_buffer_2.append(actions_2)
 
         # Store episode rewards
-        reward = self.locals["rewards"][0] # Assuming single agent
+        reward = self.locals["rewards"][0]  # Assuming single agent
         if self.vecnormalize:
             # Unnormalize reward if using VecNormalize
-            assert isinstance(self.locals['env'], VecNormalize)
-            reward = self.locals['env'].get_original_reward()[0] # Assuming single agent
+            assert isinstance(self.locals["env"], VecNormalize)
+            reward = self.locals["env"].get_original_reward()[0]  # Assuming single agent
         self.episode_rewards.append(reward)
 
         # Track episode length
@@ -188,7 +183,7 @@ class LoggerCallback(BaseCallback):
             self.episode_rewards = []
             self.episode_lengths = []
 
-            self.writer.add_scalar("rollout/crash_rate", self.crashes/self.save_freq, self.num_timesteps)
+            self.writer.add_scalar("rollout/crash_rate", self.crashes / self.save_freq, self.num_timesteps)
             self.crashes = 0  # Reset crash count
 
             self.writer.add_scalar("rollout/goals_reached", self.goals_reached, self.num_timesteps)
@@ -228,4 +223,3 @@ class LoggerCallback(BaseCallback):
         """Properly close TensorBoard logging."""
         if self.writer:
             self.writer.close()
-
