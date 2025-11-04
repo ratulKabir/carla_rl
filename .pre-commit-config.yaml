@@ -6,8 +6,7 @@ repos:
       - id: end-of-file-fixer
       - id: check-yaml
       - id: check-added-large-files
-        args: [--max-filesize, "10MB"]
-        stages: [pre-push]
+        args: [--maxkb, "10000"]
 
 
   - repo: https://github.com/psf/black
@@ -15,24 +14,20 @@ repos:
     hooks:
       - id: black
         args: [--line-length, "140"]
-        stages: [pre-push]
 
   - repo: https://github.com/PyCQA/flake8
     rev: 7.1.0
     hooks:
       - id: flake8
         args: [--max-line-length, "140"]
-        stages: [pre-push]
 
   - repo: https://github.com/pre-commit/mirrors-mypy
     rev: v1.11.0
     hooks:
       - id: mypy
         args: [--disallow-untyped-defs"]
-        stages: [pre-push]
 
   - repo: https://github.com/PyCQA/isort
     rev: 5.13.2
     hooks:
       - id: isort
-        stages: [pre-push]
