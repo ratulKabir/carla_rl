@@ -19,8 +19,12 @@ This repository provides a reinforcement learning (RL) pipeline for autonomous d
     ```bash
     git submodule update --init --recursive
     ```
+    once correctly cloned, run:
+    ```
+    make dev_setup
+    ```
 
-2. **Build gpudrive and the docker**  
+2. **Build gpudrive and the docker**
 
     1. Build the docker container:
         ```bash
@@ -83,7 +87,7 @@ To run the project, follow these steps:
     - `-RenderOffScreen`: Runs CARLA without rendering to a display (useful for headless servers).
     - `-quality-level=Low`: Sets the graphics quality to low for better performance.
 
-2. **Train or Evaluate the RL Agent**  
+2. **Train or Evaluate the RL Agent**
     Run the docker:
     ```bash
     make docker_run
