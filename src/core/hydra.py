@@ -1,6 +1,7 @@
 from hydra.utils import get_class
 from hydra.utils import instantiate
-from omegaconf import OmegaConf
+from omegaconf import OmegaConf, DictConfig
+from typing import Any
 
 
 def instantiate_frozen(cfg: DictConfig, **kwargs) -> Any:
