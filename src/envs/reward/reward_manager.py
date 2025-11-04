@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from typing import Dict, List, TYPE_CHECKING
-import src.envs.reward.reward_terms as RewardTermsLib
 from collections import defaultdict
+from omegaconf import DictConfig
+from src.core.hydra import instantiate_frozen
 
 if TYPE_CHECKING:
     from src.envs.reward.reward_term_base import RewardTerm
@@ -14,7 +15,7 @@ class RewardManager:
     """
     A class allowing the composition of reward functions, by weighting the reward sub-functions.
     """
-    def __init__(self, env: gym.Env, reward_terms: Dict[str, Dict]) -> None:
+    def __init__(self, env: gym.Env, reward_terms: Dict[str, DictConfig]) -> None:
         """
         Create a composite reward function.
         @param reward_terms: a dictionary mapping term names to their arguments as dicts
@@ -63,8 +64,13 @@ class RewardManager:
         @return: A mapping between the name and the object.
         """
         reward_terms = {}
-        for term_class_name, term_cfg in self.reward_term_cfgs.items():
-            term_cls = getattr(RewardTermsLib, term_class_name)
-            reward_terms[term_class_name] = term_cls(env=self._env, **term_cfg)
+        for term_key, term_cfg in self.reward_term_cfgs.items():
+
+            # Ensure _target_ exists
+            if "_target_" not in term_cfg:
+                raise ValueError(f"Missing _target_ in reward term config for {term_key}")
+            
+            # Use instantiate_frozen directly
+            reward_terms[term_key] = instantiate_frozen(term_cfg, env=self._env)
         
         return reward_terms

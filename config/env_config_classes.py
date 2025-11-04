@@ -1,6 +1,8 @@
 """Dataclasses for environment configurations."""
+from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from config.rewards.reward_manager_cfg import RewardManagerConfig
 
 
 @dataclass
@@ -25,6 +27,9 @@ class CarlaEnvConfig:
         n_actions_per_maneuver (int): Number of actions per maneuver.
     """
     _target_: str = "src.envs.carla_env.CarlaGymEnv"
+
+    rewards: RewardManagerConfig = field(default_factory=RewardManagerConfig)
+
     render_camera: bool = False
     scene_duration: int = 30
     slowdown_percentage: float = 10.0

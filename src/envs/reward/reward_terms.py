@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from src.envs.reward.reward_term_base import RewardTerm
-
+from src.envs.reward.reward_term_base import RewardTerm, GeneralEnv
+from omegaconf import DictConfig
 from typing import TYPE_CHECKING
 import carla
 
@@ -45,13 +45,14 @@ class GoalReachedReward(RewardTerm):
     A class rewarding the agent for reaching the goal location.
     """
 
-    def __init__(self, goal_threshold: float = 0.5, *args, **kwargs) -> None:
+    def __init__(self, env: GeneralEnv, config: DictConfig) -> None:
         """
         Initialize the reward.
-        @param goal_threshold: the threshold for reaching the goal location (in meters)
+        @param env: The environment instance
+        @param config: Config containing goal_threshold and other base parameters
         """
-        super().__init__(*args, **kwargs)
-        self.goal_threshold = goal_threshold
+        super().__init__(env, config)
+        assert hasattr(config, "goal_threshold"), "For GoalReachedReward, goal threshold must be provided in config."
 
     def measure(self) -> float:
         """
@@ -59,7 +60,7 @@ class GoalReachedReward(RewardTerm):
         @param data: the data required to compute the reward
         @return: the reward
         """
-        return float(self._env.distance_to_goal < self.goal_threshold)
+        return float(self._env.distance_to_goal < self.config.goal_threshold)
 
 
 class CollisionPenalty(RewardTerm):
@@ -114,19 +115,20 @@ class EgoIsTooFast(RewardTerm):
     A class penalising the agent for driving too fast.
     """
 
-    def __init__(self, max_speed: float = 8.333, *args, **kwargs) -> None:
+    def __init__(self, env: GeneralEnv, config: DictConfig) -> None:
         """
         Initialize the reward function.
-        @param max_speed: the maximum speed at which the agent is allowed to drive
+        @param env: The environment instance
+        @param config: Config containing max_speed and other base parameters
         """
-        super().__init__(*args, **kwargs)
-        self.max_speed = max_speed
+        super().__init__(env, config)
+        assert hasattr(config, "max_speed"), "For EgoIsTooFast, max speed must be provided in config."
 
     def measure(self) -> float:
         """
         Add a penalty for driving over the speed limit.
         """
-        return -max(self._env.ego_speed - self.max_speed, 0)
+        return -max(self._env.ego_speed - self.config.max_speed, 0)
 
 
 class TooSlowPenalty(RewardTerm):
@@ -134,32 +136,30 @@ class TooSlowPenalty(RewardTerm):
     A class penalising the agent for driving too slowly.
     """
 
-    def __init__(self,
-                 min_speed: float = 6.944,
-                 goal_threshold: float = 0.5,
-                 *args, **kwargs) -> None:
+    def __init__(self, env: GeneralEnv, config: DictConfig) -> None:
         """
         Initialize the reward function.
-        @param too_slow_penalty: the penalty giving to the agent when it drives too slow
-        @param min_speed: the minimum speed at which the agent must drive
+        @param env: The environment instance
+        @param config: Config containing min_speed, goal_threshold and other base parameters
         """
-        super().__init__(*args, **kwargs)
-        self.min_speed = min_speed
-        # TODO(FU): Seen this as argument in multiple places
-        # probably should be defined in env/task and retrieved, 
-        # rather than stored
-        self.goal_threshold = goal_threshold 
+        super().__init__(env, config)
+        assert hasattr(config, "min_speed"), "For TooSlowPenalty, min speed must be provided in config."
+        assert hasattr(config, "goal_threshold"), "For TooSlowPenalty, goal threshold must be provided in config."
 
     def measure(self) -> float:
         """
         Add a penalty for driving under the speed limit without reason.
         """
         # Penalise the agent for driving too slowly (by default, below 25 km/h = 6.944 m/s).
-        goal_reached = self._env.distance_to_goal < self.goal_threshold
+        
+        # TODO(FU): Seen goal_threshold as argument in multiple places
+        # probably should be defined in env/task and retrieved, 
+        # rather than stored
+        goal_reached = self._env.distance_to_goal < self.config.goal_threshold
         if not self._env.blocked_at_red_light and \
                 not goal_reached and \
-                (self._env.ego_speed < self.min_speed):
-            return -(self.min_speed - self._env.ego_speed)
+                (self._env.ego_speed < self.config.min_speed):
+            return -(self.config.min_speed - self._env.ego_speed)
         return 0.0
 
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import abc
 from typing import TYPE_CHECKING, Optional, Protocol, cast
+from omegaconf import DictConfig
 import carla
 
 if TYPE_CHECKING:
@@ -28,16 +29,20 @@ class RewardTerm(abc.ABC):
     A class representing a reward function.
     """
 
-    def __init__(self, env: gym.Env, weight: float):
-        # TODO(FU): I would also add config as an argument,
-        # but we'd have to agree on how the config works.
+    def __init__(self, env: GeneralEnv, config: DictConfig):
+        """
+        Initialize the reward term from a config.
+        @param config: A frozen DictConfig containing env, weight, and any term-specific parameters
+        """
         super().__init__()
+
 
         # TODO(FU): Remove this cast once we implement an env general class.
         self._env = cast(GeneralEnv, env)
+        self.config = config
+        
+        assert self.config.weight > 0.0, "Weight must be strictly positive." # internally agreed on this.
 
-        assert weight > 0.0, "Weight must be positive" # internally agreed on this.
-        self._weight: float = weight
         self._cached_measurement: Optional[float] = None
         self._cached_at_step: int = -1
 
@@ -67,7 +72,7 @@ class RewardTerm(abc.ABC):
 
         # TODO(FU): Should be multiplied by shaper also, 
         # once we define the best way to implement it.
-        return self._weight * self._cached_measurement
+        return self.config.weight * self._cached_measurement
 
     def reset(self):
         """
