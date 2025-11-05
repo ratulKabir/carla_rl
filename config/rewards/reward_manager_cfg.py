@@ -1,32 +1,21 @@
 from dataclasses import dataclass, field
 from typing import Dict
 
-from config.rewards.reward_terms_cfg import (
-    CollisionPenaltyConfig,
-    DrivingOnSidewalksConfig,
-    EgoIsTooFastConfig,
-    GoalImprovementRewardConfig,
-    GoalReachedRewardConfig,
-    IllegalLaneInvasionsConfig,
-    RedLightViolationConfig,
-    RewardTermConfigBase,
-    TimePenaltyConfig,
-    TooSlowPenaltyConfig,
-)
+import config.rewards.reward_terms_cfg as reward_terms_cfg
 
 
 def _default_reward_terms():
     """Default factory for reward terms."""
     return {
-        "TimePenalty": TimePenaltyConfig(),
-        "GoalImprovementReward": GoalImprovementRewardConfig(),
-        "GoalReachedReward": GoalReachedRewardConfig(),
-        "CollisionPenalty": CollisionPenaltyConfig(),
-        "IllegalLaneInvasions": IllegalLaneInvasionsConfig(),
-        "RedLightViolation": RedLightViolationConfig(),
-        "EgoIsTooFast": EgoIsTooFastConfig(),
-        "TooSlowPenalty": TooSlowPenaltyConfig(),
-        "DrivingOnSidewalks": DrivingOnSidewalksConfig(),
+        "TimePenalty": reward_terms_cfg.TimePenaltyConfig(),
+        "GoalImprovementReward": reward_terms_cfg.GoalImprovementRewardConfig(),
+        "GoalReachedReward": reward_terms_cfg.GoalReachedRewardConfig(),
+        "CollisionPenalty": reward_terms_cfg.CollisionPenaltyConfig(),
+        "IllegalLaneInvasions": reward_terms_cfg.IllegalLaneInvasionsConfig(),
+        "RedLightViolation": reward_terms_cfg.RedLightViolationConfig(),
+        "EgoIsTooFast": reward_terms_cfg.EgoIsTooFastConfig(),
+        "TooSlowPenalty": reward_terms_cfg.TooSlowPenaltyConfig(),
+        "DrivingOnSidewalks": reward_terms_cfg.DrivingOnSidewalksConfig(),
     }
 
 
@@ -35,11 +24,11 @@ class RewardManagerConfigBase:
     """Config for reward manager"""
 
     _target_: str = "src.envs.reward.reward_manager.RewardManager"
-    reward_terms: Dict[str, RewardTermConfigBase] = field(default_factory=dict)
+    reward_terms: Dict[str, reward_terms_cfg.RewardTermConfigBase] = field(default_factory=dict)
 
 
 @dataclass
 class RewardManagerConfig(RewardManagerConfigBase):
     """Default RewardManagerConfig with all reward terms configured."""
 
-    reward_terms: Dict[str, RewardTermConfigBase] = field(default_factory=_default_reward_terms)
+    reward_terms: Dict[str, reward_terms_cfg.RewardTermConfigBase] = field(default_factory=_default_reward_terms)
