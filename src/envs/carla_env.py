@@ -1,41 +1,44 @@
 import math
 import random
-import carla # pylint: disable=no-member
-import pygame 
-import numpy as np
-from numpy.typing import NDArray
-import gymnasium as gym
-from gymnasium import spaces
-from typing import Tuple, Any
+from typing import Any, Tuple
 
-from src.envs.reward.reward_manager import RewardManager
-from src.envs.utils import ego_to_global
+import carla  # pylint: disable=no-member
+import gymnasium as gym
+import numpy as np
+import pygame
 
 # Import the default VehiclePIDController from CARLA
 from agents.navigation.controller import VehiclePIDController
 from agents.navigation.global_route_planner import GlobalRoutePlanner
+from gymnasium import spaces
+from numpy.typing import NDArray
+
+from config.env_config_classes import CarlaEnvConfig
+from src.envs.actions.action_manager import ActionManager, EgoState
+from src.envs.carla_env_render import MatplotlibAnimationRenderer
+from src.envs.observations.carla.observation_manager import ObservationManager
 
 # MAI imports
-from src.envs.observation.vector_BEV_observer import Vector_BEV_observer
-from src.envs.carla_env_render import MatplotlibAnimationRenderer
-from src.envs.observation.observation_manager import ObservationManager
-from src.envs.actions.action_manager import ActionManager, EgoState
-from config.env_config_classes import CarlaEnvConfig
+from src.envs.observations.carla.vector_BEV_observer import Vector_BEV_observer
+from src.envs.reward.reward_manager import RewardManager
+from src.envs.utils import ego_to_global
+
 # pyright: reportAttributeAccessIssue=none
 
 
 class CarlaGymEnv(gym.Env):
     """
-    A Gym environment wrapping a CARLA simulation. Observations are a dictionary 
-    with keys "ego", "neighbors", and "map". The action is a 2D offset (in the 
+    A Gym environment wrapping a CARLA simulation. Observations are a dictionary
+    with keys "ego", "neighbors", and "map". The action is a 2D offset (in the
     ego coordinate system) that is rotated using the current ego yaw.
     """
+
     metadata = {"render.modes": ["human"]}
-    
+
     def __init__(self, config: CarlaEnvConfig) -> None:
         """
         Initialize the environment.
-        
+
         Parameters:
             config: CARLA configuration.
         """
@@ -47,12 +50,12 @@ class CarlaGymEnv(gym.Env):
         self.timestep = 0
         self.cumulative_step = 0
         self.goal_threshold = 0.5  # meters
-        self.map_path = '/home/ratul/Downloads/Tegel_map_for_Decision_1302.xodr'
+        self.map_path = "/home/ratul/Downloads/Tegel_map_for_Decision_1302.xodr"
         self.distance_to_goal: float = 0.0
         self.prev_distance_to_goal: float
         self.collision_detected = False
         self.lane_invasions: list[carla.LaneInvasionEvent] = []
-        self.observation: dict  #TODO: change to correct type
+        self.observation: dict  # TODO: change to correct type
         self.global_route: np.ndarray
         self.ego_vehicle: carla.Vehicle
         self.spawn_points: list[carla.Transform] = []
@@ -61,34 +64,16 @@ class CarlaGymEnv(gym.Env):
             env=self,
             # TODO(FU): This is ugly asf and should be put into a config, I know.
             reward_terms={
-                "TimePenalty": {
-                    "weight": 1.0
-                },
-                "GoalImprovementReward": {
-                    "weight": 1.0
-                },
-                "GoalReachedReward": {
-                    "weight": 50.0
-                },
-                "CollisionPenalty": {
-                    "weight": 25.0 
-                },
-                "IllegalLaneInvasions": {
-                    "weight": 25.0
-                },
-                "RedLightViolation": {
-                    "weight": 1.0
-                },
-                "EgoIsTooFast": {
-                    "weight": 1.0 
-                },
-                "TooSlowPenalty": {
-                    "weight": 1.0
-                },
-                "DrivingOnSidewalks": {
-                    "weight": 25.0
-                },
-            }
+                "TimePenalty": {"weight": 1.0},
+                "GoalImprovementReward": {"weight": 1.0},
+                "GoalReachedReward": {"weight": 50.0},
+                "CollisionPenalty": {"weight": 25.0},
+                "IllegalLaneInvasions": {"weight": 25.0},
+                "RedLightViolation": {"weight": 1.0},
+                "EgoIsTooFast": {"weight": 1.0},
+                "TooSlowPenalty": {"weight": 1.0},
+                "DrivingOnSidewalks": {"weight": 25.0},
+            },
         )
 
         # Pygame setup for camera display (only if rendering enabled)
@@ -99,23 +84,18 @@ class CarlaGymEnv(gym.Env):
             pygame.display.set_caption("Carla Gym Environment")
 
         # Connect to CARLA server and get world
-        self.client = carla.Client('localhost', 2000)
+        self.client = carla.Client("localhost", 2000)
         self.client.set_timeout(10.0)
         if self.config.use_custom_map:
             # Load the custom OpenDRIVE (.xodr) map
-            with open(self.map_path, 'r') as f:
+            with open(self.map_path, "r") as f:
                 opendrive_data = f.read()
 
             # Generate the world using the OpenDRIVE map
             self.world = self.client.generate_opendrive_world(
                 opendrive_data,  # commented out, fix if needed
-                carla.OpendriveGenerationParameters(
-                    wall_height=0.0,
-                    additional_width=0.0,
-                    smooth_junctions=True,
-                    enable_mesh_visibility=True
-                ),
-                reset_settings=True
+                carla.OpendriveGenerationParameters(wall_height=0.0, additional_width=0.0, smooth_junctions=True, enable_mesh_visibility=True),
+                reset_settings=True,
             )
             print("Successfully loaded custom map:", self.map_path)
         else:
@@ -135,7 +115,7 @@ class CarlaGymEnv(gym.Env):
         self.tm.global_percentage_speed_difference(self.config.slowdown_percentage)
 
         # Initialize BEV observer (your original code uses FUTURE_LEN=1)
-        self.bev_info = Vector_BEV_observer(FUTURE_LEN=1) #TODO: this was moved from observation_manager and only used here for constants. replace it
+        self.bev_info = Vector_BEV_observer(FUTURE_LEN=1)  # TODO: this was moved from observation_manager and only used here for constants. replace it
 
         # For cleanup, track spawned actors
         self.actor_list: list[carla.Actor] = []
@@ -146,7 +126,7 @@ class CarlaGymEnv(gym.Env):
         if not self.config.mai_action_space:
             self.action_space = spaces.MultiDiscrete([self.config.num_actions, self.config.n_actions_per_maneuver])
         else:
-            self.action_manager = ActionManager(n_samples = self.config.num_actions)
+            self.action_manager = ActionManager(n_samples=self.config.num_actions)
             self.action_space = self.action_manager.action_space
 
         # Define the possible values for each dimension
@@ -161,7 +141,7 @@ class CarlaGymEnv(gym.Env):
         # Call reset to start the simulation.
         self.reset()
 
-    #TODO: parts of this method should be moved to a higher scope including model and before env.__init__.
+    # TODO: parts of this method should be moved to a higher scope including model and before env.__init__.
     # def seed(self, seed: Optional[float]=None):
     #     """
     #     Set the random seed for Python, NumPy, and Torch for reproducibility.
@@ -180,7 +160,7 @@ class CarlaGymEnv(gym.Env):
     @property
     def ego_speed(self) -> float:
         ego_velocity = self.ego_vehicle.get_velocity()
-        return math.sqrt(ego_velocity.x ** 2 + ego_velocity.y ** 2)
+        return math.sqrt(ego_velocity.x**2 + ego_velocity.y**2)
 
     @property
     def current_waypoint(self) -> carla.Waypoint:
@@ -221,12 +201,12 @@ class CarlaGymEnv(gym.Env):
         """
         Destroy all actors (vehicles, sensors, etc.) that were spawned.
         """
-        #print("Destroying actors...")
+        # print("Destroying actors...")
         for actor in self.actor_list:
             if actor is not None:
                 try:
                     actor.destroy()
-                except Exception: #TODO: replace with specific exception
+                except Exception:  # TODO: replace with specific exception
                     print("Error destroying actor:", actor)
                     pass
         self.actor_list = []
@@ -234,7 +214,7 @@ class CarlaGymEnv(gym.Env):
     def reset(self, *, seed: int | None = None, options=None) -> tuple[dict, dict[str, Any]]:
         """
         Reset the simulation: clean up previous actors, spawn the ego vehicle,
-        attach sensors (including collision sensor and, if enabled, camera), spawn 
+        attach sensors (including collision sensor and, if enabled, camera), spawn
         other vehicles, and reset time.
         Returns an initial observation.
         """
@@ -247,7 +227,7 @@ class CarlaGymEnv(gym.Env):
         # TODO Compute distance to the goal and use it to initialise self.prev_distance
 
         # Spawn Ego Vehicle
-        vehicle_bp = self.blueprint_library.filter('vehicle.tesla.model3')[0]
+        vehicle_bp = self.blueprint_library.filter("vehicle.tesla.model3")[0]
         vehicle_bp.set_attribute("role_name", "hero")
         self.ego_vehicle = None
         while self.ego_vehicle is None:
@@ -257,20 +237,18 @@ class CarlaGymEnv(gym.Env):
         self.actor_list.append(self.ego_vehicle)
         if not self.config.ego_autopilot:
             # Initialize the PID controller for the ego vehicle
-            args_lateral = {'K_P': 1.0, 'K_I': 0.05, 'K_D': 0.2, 'dt': 1.0 / 20.0}
-            args_longitudinal = {'K_P': 1.0, 'K_I': 0.05, 'K_D': 0.2, 'dt': 1.0 / 20.0}
-            self.pid_controller = VehiclePIDController(self.ego_vehicle,
-                                                       args_lateral=args_lateral,
-                                                       args_longitudinal=args_longitudinal)
+            args_lateral = {"K_P": 1.0, "K_I": 0.05, "K_D": 0.2, "dt": 1.0 / 20.0}
+            args_longitudinal = {"K_P": 1.0, "K_I": 0.05, "K_D": 0.2, "dt": 1.0 / 20.0}
+            self.pid_controller = VehiclePIDController(self.ego_vehicle, args_lateral=args_lateral, args_longitudinal=args_longitudinal)
         else:
             self.ego_vehicle.set_autopilot(self.config.ego_autopilot, self.tm.get_port())
 
         # Attach Camera to Ego Vehicle if rendering is enabled
         if self.config.render_camera:
-            camera_bp = self.blueprint_library.find('sensor.camera.rgb')
-            camera_bp.set_attribute('image_size_x', str(self.config.display_width))
-            camera_bp.set_attribute('image_size_y', str(self.config.display_height))
-            camera_bp.set_attribute('fov', '90')
+            camera_bp = self.blueprint_library.find("sensor.camera.rgb")
+            camera_bp.set_attribute("image_size_x", str(self.config.display_width))
+            camera_bp.set_attribute("image_size_y", str(self.config.display_height))
+            camera_bp.set_attribute("fov", "90")
             camera_transform = carla.Transform(carla.Location(x=0, z=35.0), carla.Rotation(pitch=-90))
             self.camera = self.world.spawn_actor(camera_bp, camera_transform, attach_to=self.ego_vehicle)
             assert isinstance(self.camera, carla.Sensor), "Camera is not a Sensor."
@@ -278,7 +256,7 @@ class CarlaGymEnv(gym.Env):
             self.camera.listen(lambda image: self.process_image(image, self.screen))
 
         # Attach Collision Sensor to Ego Vehicle
-        collision_bp = self.blueprint_library.find('sensor.other.collision')
+        collision_bp = self.blueprint_library.find("sensor.other.collision")
         collision_transform = carla.Transform(carla.Location(x=0, y=0, z=0))
         self.collision_sensor = self.world.spawn_actor(collision_bp, collision_transform, attach_to=self.ego_vehicle)
         assert isinstance(self.collision_sensor, carla.Sensor), "Collision sensor is not a Sensor."
@@ -286,7 +264,7 @@ class CarlaGymEnv(gym.Env):
         self.collision_sensor.listen(lambda event: self._on_collision(event))
 
         # Attach a lane invasion sensor to ego vehicle.
-        lane_invasion_bp = self.world.get_blueprint_library().find('sensor.other.lane_invasion')
+        lane_invasion_bp = self.world.get_blueprint_library().find("sensor.other.lane_invasion")
         lane_invasion_transform = carla.Transform(carla.Location(x=0, y=0, z=0))
         self.lane_invasion_sensor = self.world.spawn_actor(lane_invasion_bp, lane_invasion_transform, attach_to=self.ego_vehicle)
         assert isinstance(self.lane_invasion_sensor, carla.Sensor), "Lane invasion sensor is not a Sensor."
@@ -295,7 +273,7 @@ class CarlaGymEnv(gym.Env):
         # Spawn other vehicles on autopilot
         self.vehicles = []
         for _ in range(self.config.n_vehicles):
-            vehicle_bp = random.choice(self.blueprint_library.filter('vehicle.*'))
+            vehicle_bp = random.choice(self.blueprint_library.filter("vehicle.*"))
             spawn_point = random.choice(self.spawn_points)
             vehicle = self.world.try_spawn_actor(vehicle_bp, spawn_point)
             if vehicle is not None:
@@ -312,13 +290,8 @@ class CarlaGymEnv(gym.Env):
         if self.config.show_route:
             for point in self.global_route:
                 point = carla.Location(x=float(point[0]), y=float(point[1]))
-                self.world.debug.draw_point(
-                    point,
-                    size=0.1,
-                    color=carla.Color(255, 255, 0),
-                    life_time=self.config.scene_duration
-                )
-        
+                self.world.debug.draw_point(point, size=0.1, color=carla.Color(255, 255, 0), life_time=self.config.scene_duration)
+
         self.observation = self.observation_manager.get_obs(self.world)
 
         # Calculate initial distance to goal
@@ -348,15 +321,12 @@ class CarlaGymEnv(gym.Env):
         route = grp.trace_route(start_location, destination.location)
 
         # Convert the global route into an array with columns [x, y, yaw].
-        global_route_list = [
-            [wp.transform.location.x, wp.transform.location.y, wp.transform.rotation.yaw]
-            for wp, _ in route
-        ]
+        global_route_list = [[wp.transform.location.x, wp.transform.location.y, wp.transform.rotation.yaw] for wp, _ in route]
         self.global_route = np.array(global_route_list)
-        #TODO: this block is obsolete, remove it if it's not used by end of Q4 2025
+        # TODO: this block is obsolete, remove it if it's not used by end of Q4 2025
         # Optionally store the original start and destination too.
-        #self.global_route_start = start_location
-        #self.global_route_destination = destination
+        # self.global_route_start = start_location
+        # self.global_route_destination = destination
 
     def _transform_to_ego_frame(self):
         # Now, convert the global route into the ego frame.
@@ -381,10 +351,10 @@ class CarlaGymEnv(gym.Env):
             global_route_ego_frame.append([x_ego, y_ego, relative_yaw])
 
         global_route_ego_frame = np.array(global_route_ego_frame)
-        global_route_ego_frame = global_route_ego_frame[global_route_ego_frame[:, 0] >= 0] # keep only the positive route
-        global_route_ego_frame_no_padding = global_route_ego_frame[:self.bev_info.MAX_LANE_LEN].copy()
+        global_route_ego_frame = global_route_ego_frame[global_route_ego_frame[:, 0] >= 0]  # keep only the positive route
+        global_route_ego_frame_no_padding = global_route_ego_frame[: self.bev_info.MAX_LANE_LEN].copy()
         # make the route fixed size.
-        global_route_ego_frame = global_route_ego_frame[:self.bev_info.MAX_LANE_LEN]
+        global_route_ego_frame = global_route_ego_frame[: self.bev_info.MAX_LANE_LEN]
         pad_len = self.bev_info.MAX_LANE_LEN - len(global_route_ego_frame)
         if pad_len > 0:
             global_route_ego_frame = np.pad(global_route_ego_frame, ((0, pad_len), (0, 0)))
@@ -407,10 +377,10 @@ class CarlaGymEnv(gym.Env):
                 action_point = action.copy()
                 if len(global_route_ego_frame_no_padding):
                     if action[0] in {0, 1, 2} and 1 <= action[1] <= 4:
-                        self.index_map = {1: 1, 2: 5, 3: 10, 4: 15} #distnace in meters?
+                        self.index_map = {1: 1, 2: 5, 3: 10, 4: 15}  # distnace in meters?
                         chosen_index = self.index_map[action[1]]
 
-                        # Clamp: 0 <= chosen_index < len(global_route_ego_frame_no_padding) 
+                        # Clamp: 0 <= chosen_index < len(global_route_ego_frame_no_padding)
                         chosen_index = max(0, min(chosen_index, len(global_route_ego_frame_no_padding) - 1))
 
                         # If the last index has a negative value, choose index 0
@@ -424,28 +394,23 @@ class CarlaGymEnv(gym.Env):
                         # Compute perpendicular displacement (90-degree rotation)
                         perpendicular = np.array([-np.sin(yaw), np.cos(yaw)])
 
-                        if action[0] == 1: #left?
+                        if action[0] == 1:  # left?
                             action_point = action_point + (-5.0 * perpendicular)
-                        elif action[0] == 2: #right?
+                        elif action[0] == 2:  # right?
                             action_point = action_point + (5.0 * perpendicular)
                 else:
                     action_point = np.array([0.0, 0.0])
 
-            else: 
+            else:
                 ego_velocity = self.ego_vehicle.get_velocity()
-                ego_state = EgoState(
-                    location=current_location,
-                    yaw=ego_yaw_global,
-                    velocity=ego_velocity)
-                
+                ego_state = EgoState(location=current_location, yaw=ego_yaw_global, velocity=ego_velocity)
+
                 if len(global_route_ego_frame_no_padding) > 1:
                     # Action from Policy converted to Frenet to determine the target point
                     # ref_path = np.unique(global_route_ego_frame_no_padding[:,:2], axis = -1)
-                    path_x, path_y, path_yaw, path_vel, path_time = self.action_manager.get_path(
-                        action, global_route_ego_frame_no_padding[:,:2], ego_state
-                    )
-                    TARGET_PT_IDX = 2 # NOTE: PARAM to set which point to use from the planned path
-                    action_point = np.array([path_x[TARGET_PT_IDX], path_y[TARGET_PT_IDX]]) # Take the second point in the planned path
+                    path_x, path_y, path_yaw, path_vel, path_time = self.action_manager.get_path(action, global_route_ego_frame_no_padding[:, :2], ego_state)
+                    TARGET_PT_IDX = 2  # NOTE: PARAM to set which point to use from the planned path
+                    action_point = np.array([path_x[TARGET_PT_IDX], path_y[TARGET_PT_IDX]])  # Take the second point in the planned path
                 else:
                     action_point = np.array([0.0, 0.0])
 
@@ -453,12 +418,7 @@ class CarlaGymEnv(gym.Env):
             target_location = carla.Location(x=target_global[0], y=target_global[1], z=current_location.z)
 
             # Draw the target point in CARLA for debugging
-            self.world.debug.draw_point(
-                target_location,
-                size=0.1,
-                color=carla.Color(255, 0, 0),
-                life_time=self.config.frequency * 2
-            )
+            self.world.debug.draw_point(target_location, size=0.1, color=carla.Color(255, 0, 0), life_time=self.config.frequency * 2)
 
             # Compute the target speed based on the distance (and req_time)
             distance = np.linalg.norm(np.array([target_location.x, target_location.y]) - ego_position_global)
@@ -495,8 +455,8 @@ class CarlaGymEnv(gym.Env):
         # Check if goal is reached
         goal_reached = self.distance_to_goal < self.goal_threshold
         info["goal_reached"] = goal_reached
-        terminated = goal_reached # End episode if goal is reached
-        truncated = (self.timestep >= self.episode_length) # End episode if time is up
+        terminated = goal_reached  # End episode if goal is reached
+        truncated = self.timestep >= self.episode_length  # End episode if time is up
 
         # End episode on collision
         if self.collision_detected:
@@ -507,9 +467,9 @@ class CarlaGymEnv(gym.Env):
 
     def _compute_route_error(self, target_global):
         """
-        Given a target point in global coordinates, compute the lateral error and 
+        Given a target point in global coordinates, compute the lateral error and
         longitudinal progress along the stored global route.
-        
+
         Returns:
             lateral_error (float): Distance from target_global to nearest route point.
             longitudinal_progress (float): Cumulative distance along the route up to that point.
@@ -528,13 +488,13 @@ class CarlaGymEnv(gym.Env):
             longitudinal_progress = 0.0
         else:
             # Sum the distances between successive points along the route.
-            longitudinal_progress = np.sum(np.linalg.norm(np.diff(route_points[:idx+1], axis=0), axis=1))
+            longitudinal_progress = np.sum(np.linalg.norm(np.diff(route_points[: idx + 1], axis=0), axis=1))
         return lateral_error, longitudinal_progress
 
     def _get_desired_lane_info(self):
         """
         Determine the desired lane information from the global route based on the ego's current location.
-        
+
         Returns:
             desired_lane_yaw (float): The desired lane direction (yaw in degrees) from the global route.
             desired_lane_point (np.array): The (x, y) coordinate of the closest point on the global route.
@@ -586,7 +546,7 @@ class CarlaGymEnv(gym.Env):
 
         return np.sum(remaining_distances)  # Sum up all distances
 
-    #TODO: this method is not needed, just call self.matplotlib_renderer.update_data(observation)
+    # TODO: this method is not needed, just call self.matplotlib_renderer.update_data(observation)
     def render(self, mode: str = "human"):
         """Render the environment. Must call reset/step before using."""
         # Use the observation to update the renderer.
@@ -612,4 +572,4 @@ class CarlaGymEnv(gym.Env):
         """
         self._cleanup()
         if self.config.render_camera:
-            pygame.quit() # pylint: disable=no-member
+            pygame.quit()  # pylint: disable=no-member

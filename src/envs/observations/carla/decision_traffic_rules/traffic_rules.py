@@ -1,9 +1,8 @@
-import stlcg
+import lanelet2
 import numpy as np
 import stlcg
-from stlcg import Expression
 import torch
-import lanelet2
+from stlcg import Expression
 
 STOP_LINE_FEAT_IDX = 10  # Index of the stop line info in the centerline route
 LANE_ID_FEAT_IDX = 9  # Index of the lane id in the centerline route
@@ -26,9 +25,7 @@ EGO_PRED_HORIZON = 50
 
 
 def min_dist(ego_pred, route_clipped):
-    route_to_goal_dist = torch.norm(
-        route_clipped[..., :2] - ego_pred[..., :1, :2], dim=-1
-    )
+    route_to_goal_dist = torch.norm(route_clipped[..., :2] - ego_pred[..., :1, :2], dim=-1)
 
     # Clip the route to ego pred length # TODO: Make the time space relative
     route_to_goal_dist = route_to_goal_dist[:, : ego_pred.shape[-2]]
@@ -42,9 +39,7 @@ def min_dist(ego_pred, route_clipped):
 
 
 def calc_velocity(ego_pred_x, ego_pred_y):
-    vel = torch.zeros_like(
-        ego_pred_x
-    )  # First element is set to 0, as the size reduces by 1 with differntiation
+    vel = torch.zeros_like(ego_pred_x)  # First element is set to 0, as the size reduces by 1 with differntiation
     v_x = torch.diff(ego_pred_x, dim=-2)
     v_y = torch.diff(ego_pred_y, dim=-2)
     vel[:, 1:, :] = torch.hypot(v_x, v_y)
@@ -55,17 +50,11 @@ def relevant_traffic_light(route):
     # TODO: Traffic Light State only from the predetermined route given by the local router
     mask = route[..., TRAFFIC_LIGHT_FEAT_IDX] != 0
     route_shape = route.shape
-    route_till_tl = torch.masked_select(
-        route[..., TRAFFIC_LIGHT_FEAT_IDX], mask
-    ).reshape(
-        route_shape[0], -1
-    )  # All the traffic lights in the route
+    route_till_tl = torch.masked_select(route[..., TRAFFIC_LIGHT_FEAT_IDX], mask).reshape(route_shape[0], -1)  # All the traffic lights in the route
 
     # Get only the first lights in the route
     route_till_tl[..., :-1] = 0
-    route_till_tl = route_till_tl[
-        ..., :EGO_PRED_HORIZON
-    ]  # TODO: Should we consider all traffic lights in the route?
+    route_till_tl = route_till_tl[..., :EGO_PRED_HORIZON]  # TODO: Should we consider all traffic lights in the route?
 
     route_till_tl = route_till_tl.view(route_shape[0], -1).unsqueeze(-1)
     return route_till_tl
@@ -79,35 +68,17 @@ class TrafficRules:
         # Parameters
         self.V_ERR = torch.Tensor([00.1]).requires_grad_(False).to(device="cuda")  # m/s
         self.D_SL = torch.Tensor([5.0]).requires_grad_(False).to(device="cuda")  # m
-        self.D_BR = "D_BR", torch.Tensor([5.0]).requires_grad_(False).to(
-            device="cuda"
-        )  # m
+        self.D_BR = "D_BR", torch.Tensor([5.0]).requires_grad_(False).to(device="cuda")  # m
         self.T_SLW = 3  # indexes Time is pause at an intersection stop sign
 
-        self.TRUE_expr = Expression(
-            "TRUE", torch.Tensor([True]).requires_grad_(False).to(device="cuda")
-        )
-        self.FALSE_expr = Expression(
-            "FALSE", torch.Tensor([False]).requires_grad_(False).to(device="cuda")
-        )
+        self.TRUE_expr = Expression("TRUE", torch.Tensor([True]).requires_grad_(False).to(device="cuda"))
+        self.FALSE_expr = Expression("FALSE", torch.Tensor([False]).requires_grad_(False).to(device="cuda"))
 
     def line_in_front(self, route):
         if self.route.shape[-2] == route.shape[-2]:
-            return (
-                torch.Tensor([0])
-                .unsqueeze(-1)
-                .repeat(self.route.shape[0], self.ego_pred_horizon)
-                .requires_grad_(False)
-                .to(device="cuda")
-            )
+            return torch.Tensor([0]).unsqueeze(-1).repeat(self.route.shape[0], self.ego_pred_horizon).requires_grad_(False).to(device="cuda")
         else:
-            return (
-                torch.Tensor([1])
-                .unsqueeze(-1)
-                .repeat(self.route.shape[0], self.ego_pred_horizon)
-                .requires_grad_(False)
-                .to(device="cuda")
-            )
+            return torch.Tensor([1]).unsqueeze(-1).repeat(self.route.shape[0], self.ego_pred_horizon).requires_grad_(False).to(device="cuda")
 
     def stop_line(self):
         id = torch.where(self.route[..., STOP_LINE_FEAT_IDX] == 1)[0]
@@ -118,9 +89,7 @@ class TrafficRules:
             return self.route
 
     def at_traffic_sign(self, sign_type):
-        identified_sign = torch.where(
-            self.route[..., TRAFFIC_SIGN_FEAT_IDX] == SIGN_TYPE[sign_type]
-        )
+        identified_sign = torch.where(self.route[..., TRAFFIC_SIGN_FEAT_IDX] == SIGN_TYPE[sign_type])
         rhs = SIGN_TYPE[sign_type]
         lhs = Expression(
             "route_traffic_sign_info",
@@ -138,9 +107,7 @@ class TrafficRules:
         # ego_pred_yaw = Expression("# "Red", "Yellow", "Green", "Inactive"ego_pred_yaw", torch.randn((2)).to(device="cuda"))
         stop_line_in_front_expr = self.stop_line_in_front()
         neg_stop_line_in_front = stlcg.Negation(subformula=stop_line_in_front_expr)
-        not_crossed = stlcg.Eventually(
-            subformula=neg_stop_line_in_front  # , interval=[t, t + 2.0]
-        )
+        not_crossed = stlcg.Eventually(subformula=neg_stop_line_in_front)  # , interval=[t, t + 2.0]
         return stlcg.And(subformula1=stop_line_in_front_expr, subformula2=not_crossed)
 
     def traffic_light_state(self, traffic_light_info):
@@ -176,12 +143,8 @@ class TrafficRules:
         return stlcg.And(subformula1=lhs, subformula2=rhs)
 
     def stop_sign_rule(self):
-        ego_pred_x = Expression(
-            "ego_pred_x", torch.randn([15, 50, 1]).to(device="cuda")
-        )
-        ego_pred_y = Expression(
-            "ego_pred_y", torch.randn([15, 50, 1]).to(device="cuda")
-        )
+        ego_pred_x = Expression("ego_pred_x", torch.randn([15, 50, 1]).to(device="cuda"))
+        ego_pred_y = Expression("ego_pred_y", torch.randn([15, 50, 1]).to(device="cuda"))
         # ego_pred_yaw = Expression("ego_pred_yaw", torch.randn([15, 50, 1]).to(device="cuda"))
 
         lhs1 = stlcg.And(
@@ -189,9 +152,7 @@ class TrafficRules:
             subformula2=self.at_traffic_sign("STOP"),
         )
 
-        traffic_sign_info = Expression(
-            "traffic_sign_info", torch.randn([15, 1, 1]).to(device="cuda")
-        )
+        traffic_sign_info = Expression("traffic_sign_info", torch.randn([15, 1, 1]).to(device="cuda"))
 
         lhs = stlcg.Always(
             subformula=stlcg.And(
@@ -206,9 +167,7 @@ class TrafficRules:
             subformula2=self.in_standstill(vel),
         )
         rhs2 = stlcg.Always(subformula=rhs1, interval=[0, self.T_SLW])
-        rhs = stlcg.Eventually(
-            subformula=rhs2  # , interval=[-2.0, 0.0]
-        )  # TODO : once in the previous state
+        rhs = stlcg.Eventually(subformula=rhs2)  # , interval=[-2.0, 0.0]  # TODO : once in the previous state
         return stlcg.Implies(subformula1=lhs, subformula2=rhs1)
         # return lhs
 
@@ -248,15 +207,9 @@ class TrafficRules:
 
     def get_robustness(self, route, ego_pred, scale=-1):
         # Modify shape of route according to ego_pred
-        route = (
-            (
-                route.unsqueeze(0)
-                .unsqueeze(0)
-                .repeat(ego_pred.shape[0], ego_pred.shape[1], 1, 1)
-            )
-            .to(device="cuda")
-            .requires_grad_(False)
-        ).view(ego_pred.shape[0] * ego_pred.shape[1], route.shape[0], -1)
+        route = ((route.unsqueeze(0).unsqueeze(0).repeat(ego_pred.shape[0], ego_pred.shape[1], 1, 1)).to(device="cuda").requires_grad_(False)).view(
+            ego_pred.shape[0] * ego_pred.shape[1], route.shape[0], -1
+        )
         # TODO: set ego lane ID
         self.ego_lane_id = torch.tensor([0]).to(device="cuda")
 
@@ -265,11 +218,7 @@ class TrafficRules:
 
         stop_sign_rule = self.stop_sign_rule()
 
-        robustness = (
-            stop_sign_rule.robustness(self._shape_signal_batch(ego_pred), scale=scale)
-            .squeeze()
-            .reshape(ego_pred.shape[0], ego_pred.shape[1])
-        )
+        robustness = stop_sign_rule.robustness(self._shape_signal_batch(ego_pred), scale=scale).squeeze().reshape(ego_pred.shape[0], ego_pred.shape[1])
         return robustness
 
 

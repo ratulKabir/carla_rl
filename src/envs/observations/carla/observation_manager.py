@@ -4,9 +4,13 @@ import numpy as np
 import torch
 from gymnasium import spaces
 
-from src.envs.observation.decision_traffic_rules.feature_indices import agent_feat_id
-from src.envs.observation.decision_traffic_rules.traffic_sign_db import traffic_feat_idx
-from src.envs.observation.vector_BEV_observer import Vector_BEV_observer
+from src.envs.observations.carla.decision_traffic_rules.feature_indices import (
+    agent_feat_id,
+)
+from src.envs.observations.carla.decision_traffic_rules.traffic_sign_db import (
+    traffic_feat_idx,
+)
+from src.envs.observations.carla.vector_BEV_observer import Vector_BEV_observer
 
 
 class ObservationManager:

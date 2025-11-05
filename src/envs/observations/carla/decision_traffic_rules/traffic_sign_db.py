@@ -103,7 +103,7 @@ traffic_feat_idx = {
     "pedestrian_crossing_x": 40,  # assuming pedestrian crossings are defined by 3 points
     "pedestrian_crossing_y": 41,
     "s": 42,
-    "road_id": 43, 
+    "road_id": 43,
     "lane_id": 44,
-    "is_route": 45, # 0: not on route, 1: on route
+    "is_route": 45,  # 0: not on route, 1: on route
 }
