@@ -19,9 +19,12 @@ This repository provides a reinforcement learning (RL) pipeline for autonomous d
     ```bash
     git submodule update --init --recursive
     ```
+    once correctly cloned, run:
+    ```
+    make dev_setup
+    ```
 
-2. **Build gpudrive and the docker**  
-
+2. **Build gpudrive and the docker**
     1. Build the docker container:
         ```bash
         cd ./reinforcement_learning_pipeline
@@ -75,7 +78,7 @@ This can be skipped if you only use a docker container. However, the venv is nee
 
 To run the project, follow these steps:
 
-1. **Start the CARLA Simulator**  
+1. **Start the CARLA Simulator**
     Open a terminal and run:
     ```bash
     $CARLA_ROOT/CarlaUE4.sh -RenderOffScreen -quality-level=Low -prefernvidia
@@ -83,7 +86,7 @@ To run the project, follow these steps:
     - `-RenderOffScreen`: Runs CARLA without rendering to a display (useful for headless servers).
     - `-quality-level=Low`: Sets the graphics quality to low for better performance.
 
-2. **Train or Evaluate the RL Agent**  
+2. **Train or Evaluate the RL Agent**
     Run the docker:
     ```bash
     make docker_run
@@ -114,7 +117,7 @@ To run the project, follow these steps:
 
 ## Results
 
-- While creating the 
+- While creating the
 
 ## TODOs
 
