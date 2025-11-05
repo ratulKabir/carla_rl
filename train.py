@@ -49,7 +49,11 @@ def train(config: TrainConfig) -> None:
     model = A2C("MultiInputPolicy", env, verbose=config.verbose, tensorboard_log=config.tensorboard_dir)
 
     try:
-        model.learn(total_timesteps=config.max_n_steps, callback=[logging_callback, checkpoint_callback])
+        model.learn(
+            total_timesteps=config.max_n_steps,
+            callback=[logging_callback, checkpoint_callback],
+            progress_bar=True,
+        )
     except KeyboardInterrupt:
         print("Training interrupted.")
 

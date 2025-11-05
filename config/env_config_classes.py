@@ -1,6 +1,13 @@
 """Dataclasses for environment configurations."""
 
-from dataclasses import dataclass
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from config.rewards.reward_manager_cfg import (
+    RewardManagerConfig,
+    RewardManagerConfigBase,
+)
 
 
 @dataclass
@@ -18,13 +25,17 @@ class CarlaEnvConfig:
         preprocess_observation (bool): Whether to preprocess observations.
         display_width (int): Screen width (if camera rendering is enabled).
         display_height (int): Screen Height (if camera rendering is enabled).
-        num_actions (int): Number of maneuvers (if `mai_action_space` is False) 
+        num_actions (int): Number of maneuvers (if `mai_action_space` is False)
             or number of actions otherwise.
         n_vehicles (int): Number of non-ego vehicles in the simulation.
         mai_action_space (bool): If True, uses the Motor.AI action space.
         n_actions_per_maneuver (int): Number of actions per maneuver.
     """
+
     _target_: str = "src.envs.carla_env.CarlaGymEnv"
+
+    rewards: RewardManagerConfigBase = field(default_factory=RewardManagerConfig)
+
     render_camera: bool = False
     scene_duration: int = 30
     slowdown_percentage: float = 10.0

@@ -1,9 +1,10 @@
+from typing import Any
+
 from hydra.utils import get_class
-from hydra.utils import instantiate
-from omegaconf import OmegaConf
+from omegaconf import DictConfig, OmegaConf
 
 
-def instantiate_frozen(cfg):
+def instantiate_frozen(cfg: DictConfig, **kwargs) -> Any:
     """
     Like hydra.utils.instantiate, but:
     - passes config as a single immutable argument
@@ -16,7 +17,7 @@ def instantiate_frozen(cfg):
     target = get_class(cfg._target_)
 
     # Remove _target_ key
-    cfg_copy = OmegaConf.to_container(cfg, resolve=True)
+    cfg_copy = OmegaConf.to_container(cfg, resolve=True, throw_on_missing=True)
     cfg_copy.pop("_target_", None)
 
     # Convert to read-only DictConfig
@@ -24,4 +25,4 @@ def instantiate_frozen(cfg):
     OmegaConf.set_readonly(frozen_cfg, True)
 
     # Instantiate object with config argument
-    return target(config=frozen_cfg)
+    return target(config=frozen_cfg, **kwargs)
