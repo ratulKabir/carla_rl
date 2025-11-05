@@ -13,6 +13,12 @@ download_carla:
 	rm carla-0-9-16-linux.tar.gz
 	ln -s ${WORKSPACE_DIR}/external/carla/CarlaUE4/CarlaUE4.sh ${WORKSPACE_DIR}/external/carla/CarlaUE4.sh
 
+
+# Function that installs
+dev_setup:
+	pip install pre-commit
+	pre-commit install --install-hooks
+
 # Function that runs the docker run command
 # TODO(ON): I have to add `-` `--runtime nvidia \` to the docker run command to use the GPU in the container.
 # may be solvable by fixing nvidia container toolkit.
@@ -27,4 +33,3 @@ docker_run:
 # Function that builds the docker image
 docker_build:
 	DOCKER_BUILDKIT=1 docker build --build-arg USE_CUDA=true --tag rl-pipeline-dev:latest .
-

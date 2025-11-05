@@ -1,22 +1,19 @@
-import hydra
+import sys
 
+import hydra
 from stable_baselines3 import A2C
-from stable_baselines3.common.vec_env import DummyVecEnv, VecNormalize
 from stable_baselines3.common.callbacks import EvalCallback
 from stable_baselines3.common.monitor import Monitor
+from stable_baselines3.common.vec_env import DummyVecEnv, VecNormalize
 
+from config.config_classes import TrainConfig
 from src.core.hydra import instantiate_frozen
 from src.envs.callbacks import LoggerCallback
-from config.config_classes import TrainConfig
 
 ###########################################
 # disable all hydra logging
 # TODO: remove this when we use logging
-import sys
-sys.argv.extend(['hydra.run.dir=.',
-                 'hydra.output_subdir=null', 
-                 'hydra/hydra_logging=disabled', 
-                 'hydra/job_logging=disabled'])
+sys.argv.extend(["hydra.run.dir=.", "hydra.output_subdir=null", "hydra/hydra_logging=disabled", "hydra/job_logging=disabled"])
 ###########################################
 
 
@@ -31,7 +28,7 @@ def train(config: TrainConfig) -> None:
     env = VecNormalize(env, norm_obs=True, norm_reward=True)
     eval_env = VecNormalize(eval_env, norm_obs=True, norm_reward=False, training=False)  # Don't normalize rewards during eval
 
-    #NOTE: this will save the model, which contains the VecNormalize layer.
+    # NOTE: this will save the model, which contains the VecNormalize layer.
     # you need to use that layer to wrap a new env when testing the model.
     # use model.get_vec_normalize_env().
     # Don't use model.set_env() before, it will erase the VecNormalize layer.
@@ -40,7 +37,7 @@ def train(config: TrainConfig) -> None:
         n_eval_episodes=config.n_eval_episode,
         eval_freq=config.eval_frequency,
         best_model_save_path=config.save_path,
-        log_path=None, # specify path to save results
+        log_path=None,  # specify path to save results
         verbose=config.verbose,
     )
     logging_callback = LoggerCallback(
@@ -53,7 +50,7 @@ def train(config: TrainConfig) -> None:
 
     try:
         model.learn(
-            total_timesteps=config.max_n_steps, 
+            total_timesteps=config.max_n_steps,
             callback=[logging_callback, checkpoint_callback],
             progress_bar=True,
         )
@@ -64,5 +61,5 @@ def train(config: TrainConfig) -> None:
     print("Environment closed.")
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     train()
