@@ -25,7 +25,6 @@ This repository provides a reinforcement learning (RL) pipeline for autonomous d
     ```
 
 2. **Build gpudrive and the docker**
-
     1. Build the docker container:
         ```bash
         cd ./reinforcement_learning_pipeline

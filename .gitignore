@@ -20,4 +20,4 @@ build/
 
 wandb/
 runs/
-external/carla/
+external/

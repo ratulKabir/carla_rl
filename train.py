@@ -1,6 +1,3 @@
-###########################################
-# disable all hydra logging
-# TODO: remove this when we use logging
 import sys
 
 import hydra
@@ -13,6 +10,9 @@ from config.config_classes import TrainConfig
 from src.core.hydra import instantiate_frozen
 from src.envs.callbacks import LoggerCallback
 
+###########################################
+# disable all hydra logging
+# TODO: remove this when we use logging
 sys.argv.extend(["hydra.run.dir=.", "hydra.output_subdir=null", "hydra/hydra_logging=disabled", "hydra/job_logging=disabled"])
 ###########################################
 

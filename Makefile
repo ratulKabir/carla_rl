@@ -6,11 +6,10 @@ gpudrive_build:
 	mkdir -p .cache
 	$(MAKE) -C ${GPUDRIVE_DIR} gpudrive_build WORKSPACE_DIR=${GPUDRIVE_DIR}
 
-# Function that installs 
+# Function that installs
 dev_setup:
 	pip install pre-commit
 	pre-commit install --install-hooks
-
 
 # Function that runs the docker run command
 # TODO(ON): I have to add `-` `--runtime nvidia \` to the docker run command to use the GPU in the container.
