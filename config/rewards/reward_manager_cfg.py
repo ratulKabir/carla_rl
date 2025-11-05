@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field
 from typing import Dict
 
-import config.rewards.reward_terms_cfg as reward_terms_cfg
+import config.rewards.reward_term_cfg as reward_terms_cfg
 
 
 def _default_reward_terms():
