@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from omegaconf import MISSING
 
+
 @dataclass
 class RewardTermConfigBase:
     """ Config for reward term.

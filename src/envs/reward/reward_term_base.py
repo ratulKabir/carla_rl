@@ -32,10 +32,10 @@ class RewardTerm(abc.ABC):
     def __init__(self, env: GeneralEnv, config: DictConfig):
         """
         Initialize the reward term from a config.
-        @param config: A frozen DictConfig containing env, weight, and any term-specific parameters
+        @param env: The environment instance.
+        @param config: A frozen DictConfig containing weight, and any term-specific parameters.
         """
         super().__init__()
-
 
         # TODO(FU): Remove this cast once we implement an env general class.
         self._env = cast(GeneralEnv, env)

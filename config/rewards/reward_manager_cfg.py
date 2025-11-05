@@ -1,6 +1,5 @@
 from dataclasses import dataclass, field
-from typing import Dict, Any
-from hydra.core.config_store import ConfigStore
+from typing import Dict
 import config.rewards.reward_term_cfg as reward_term_cfg
 
 

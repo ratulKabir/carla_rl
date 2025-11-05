@@ -10,7 +10,6 @@ if TYPE_CHECKING:
     import gymnasium as gym
 
 
-
 class RewardManager:
     """
     A class allowing the composition of reward functions, by weighting the reward sub-functions.

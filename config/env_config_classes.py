@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from config.rewards.reward_manager_cfg import RewardManagerConfig
+from config.rewards.reward_manager_cfg import RewardManagerConfig, RewardManagerConfigBase
 
 
 @dataclass
@@ -28,7 +28,7 @@ class CarlaEnvConfig:
     """
     _target_: str = "src.envs.carla_env.CarlaGymEnv"
 
-    rewards: RewardManagerConfig = field(default_factory=RewardManagerConfig)
+    rewards: RewardManagerConfigBase = field(default_factory=RewardManagerConfig)
 
     render_camera: bool = False
     scene_duration: int = 30
