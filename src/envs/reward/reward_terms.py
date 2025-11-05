@@ -1,9 +1,11 @@
 from __future__ import annotations
 
-from src.envs.reward.reward_term_base import RewardTerm, GeneralEnv
-from omegaconf import DictConfig
 from typing import TYPE_CHECKING
+
 import carla
+from omegaconf import DictConfig
+
+from src.envs.reward.reward_term_base import RewardTerm
 
 if TYPE_CHECKING:
     import gymnasium as gym
@@ -45,7 +47,7 @@ class GoalReachedReward(RewardTerm):
     A class rewarding the agent for reaching the goal location.
     """
 
-    def __init__(self, env: GeneralEnv, config: DictConfig) -> None:
+    def __init__(self, env: gym.Env, config: DictConfig) -> None:
         """
         Initialize the reward.
         @param env: The environment instance
@@ -115,7 +117,7 @@ class EgoIsTooFast(RewardTerm):
     A class penalising the agent for driving too fast.
     """
 
-    def __init__(self, env: GeneralEnv, config: DictConfig) -> None:
+    def __init__(self, env: gym.Env, config: DictConfig) -> None:
         """
         Initialize the reward function.
         @param env: The environment instance
@@ -136,7 +138,7 @@ class TooSlowPenalty(RewardTerm):
     A class penalising the agent for driving too slowly.
     """
 
-    def __init__(self, env: GeneralEnv, config: DictConfig) -> None:
+    def __init__(self, env: gym.Env, config: DictConfig) -> None:
         """
         Initialize the reward function.
         @param env: The environment instance
@@ -151,14 +153,12 @@ class TooSlowPenalty(RewardTerm):
         Add a penalty for driving under the speed limit without reason.
         """
         # Penalise the agent for driving too slowly (by default, below 25 km/h = 6.944 m/s).
-        
+
         # TODO(FU): Seen goal_threshold as argument in multiple places
-        # probably should be defined in env/task and retrieved, 
+        # probably should be defined in env/task and retrieved,
         # rather than stored
         goal_reached = self._env.distance_to_goal < self.config.goal_threshold
-        if not self._env.blocked_at_red_light and \
-                not goal_reached and \
-                (self._env.ego_speed < self.config.min_speed):
+        if not self._env.blocked_at_red_light and not goal_reached and (self._env.ego_speed < self.config.min_speed):
             return -(self.config.min_speed - self._env.ego_speed)
         return 0.0
 

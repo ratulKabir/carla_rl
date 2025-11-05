@@ -2,15 +2,17 @@ from __future__ import annotations
 
 import abc
 from typing import TYPE_CHECKING, Optional, Protocol, cast
-from omegaconf import DictConfig
+
 import carla
+from omegaconf import DictConfig
 
 if TYPE_CHECKING:
     import gymnasium as gym
 
 
 class GeneralEnv(Protocol):
-    """A placeholder protocol for """
+    """A placeholder protocol for"""
+
     cumulative_step: int
     collision_detected: bool
     episode_length: int
@@ -29,7 +31,7 @@ class RewardTerm(abc.ABC):
     A class representing a reward function.
     """
 
-    def __init__(self, env: GeneralEnv, config: DictConfig):
+    def __init__(self, env: gym.Env, config: DictConfig):
         """
         Initialize the reward term from a config.
         @param env: The environment instance.
@@ -40,8 +42,8 @@ class RewardTerm(abc.ABC):
         # TODO(FU): Remove this cast once we implement an env general class.
         self._env = cast(GeneralEnv, env)
         self.config = config
-        
-        assert self.config.weight > 0.0, "Weight must be strictly positive." # internally agreed on this.
+
+        assert self.config.weight > 0.0, "Weight must be strictly positive."  # internally agreed on this.
 
         self._cached_measurement: Optional[float] = None
         self._cached_at_step: int = -1
@@ -70,7 +72,7 @@ class RewardTerm(abc.ABC):
             measurement = self.measure()
             self._cache_measurement(measurement)
 
-        # TODO(FU): Should be multiplied by shaper also, 
+        # TODO(FU): Should be multiplied by shaper also,
         # once we define the best way to implement it.
         return self.config.weight * self._cached_measurement
 
@@ -78,7 +80,7 @@ class RewardTerm(abc.ABC):
         """
         Reset the reward term.
         """
-        pass # Only define in case of statefull rewards.
+        pass  # Only define in case of statefull rewards.
 
     @abc.abstractmethod
     def measure(self) -> float:
@@ -90,4 +92,4 @@ class RewardTerm(abc.ABC):
 
     @property
     def raw_reward(self):
-        return self._cache_measurement # just for renaming purposes
+        return self._cache_measurement  # just for renaming purposes
