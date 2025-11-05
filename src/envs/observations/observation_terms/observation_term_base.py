@@ -28,7 +28,7 @@ class ObservationTermBase(ManagerTermBase):
     def shape(self) -> tuple[int, ...]:
         """Build the observation space."""
         if self._obs_shape is None:
-            self._obs_shape = self.__call__().shape
+            self._obs_shape = self.__call__().shape[1:]  # ignore the batch dimension
         return self._obs_shape
 
     @abstractmethod
